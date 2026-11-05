@@ -1,0 +1,113 @@
+"""
+AI Handler Module
+
+This file handles all communication with the Groq AI API.
+It sends your messages to the AI and brings back responses.
+"""
+
+from groq import Groq
+from config import Config
+
+class AIHandler:
+    """
+    Handles all AI interactions for SAKI.
+    
+    Think of this as SAKI's "brain connector" - it takes your message,
+    sends it to the AI model, and brings back the response.
+    """
+    
+    def __init__(self):
+        """
+        Initialize the AI handler.
+        
+        __init__ is a special method that runs when you create a new AIHandler.
+        It's like setting up SAKI's brain before first use.
+        """
+        # Create a Groq client using our API key
+        self.client = Groq(api_key=Config.GROQ_API_KEY)
+        
+        # Store the model name we're using
+        self.model = Config.MODEL_NAME
+        
+        # Store SAKI's personality instructions
+        self.system_prompt = Config.SYSTEM_PROMPT
+        
+        print(f"🧠 AI Handler initialized with model: {self.model}")
+    
+    def get_response(self, user_message, conversation_history=None):
+        """
+        Send a message to the AI and get a response.
+        
+        Parameters:
+            user_message (str): What the user just typed
+            conversation_history (list): Previous messages for context (optional)
+        
+        Returns:
+            str: The AI's response
+        """
+        
+        # Build the messages list
+        # This tells the AI: "Here's who you are, here's the conversation so far"
+        messages = [
+            {
+                "role": "system",
+                "content": self.system_prompt
+            }
+        ]
+        
+        # Add conversation history if provided
+        if conversation_history:
+            messages.extend(conversation_history)
+        
+        # Add the new user message
+        messages.append({
+            "role": "user",
+            "content": user_message
+        })
+        
+        try:
+            # Send the request to Groq's API
+            print("🤔 SAKI is thinking...")
+            
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                temperature=0.7,  # Controls creativity (0=robotic, 2=very creative)
+                max_tokens=1000,  # Maximum length of response
+            )
+            
+            # Extract the AI's response text
+            ai_message = response.choices[0].message.content
+            
+            return ai_message
+            
+        except Exception as e:
+            # If something goes wrong, return a helpful error message
+            return f"❌ Error communicating with AI: {str(e)}"
+    
+    def test_connection(self):
+        """
+        Test if the AI connection works.
+        Useful for debugging!
+        """
+        try:
+            test_response = self.get_response("Hello! Please respond with just 'Connection successful!'")
+            print(f"✅ Test successful! AI responded: {test_response}")
+            return True
+        except Exception as e:
+            print(f"❌ Test failed: {str(e)}")
+            return False
+
+
+# Test the handler if this file is run directly
+if __name__ == "__main__":
+    print("Testing AI Handler...\n")
+    
+    # Validate configuration first
+    Config.validate()
+    
+    # Create an AI handler
+    handler = AIHandler()
+    
+    # Test the connection
+    handler.test_connection()
