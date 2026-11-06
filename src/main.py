@@ -23,6 +23,7 @@ def print_welcome():
     print("  • Type 'clear' to start fresh")
     print("  • Type 'save' to save current conversation")
     print("  • Type 'list' to see saved conversations")
+    print("  • Type 'load' to restore a saved conversation")
     print("\n" + "-"*50 + "\n")
 
 
@@ -66,6 +67,17 @@ def main():
             
             # Check for exit commands
             if user_input.lower() in ['exit', 'quit', 'bye']:
+                # Auto-save if conversation exists
+                if conversation_history and len(conversation_history) > 0:
+                    save_choice = input("\n💾 Save this conversation? (y/n): ").strip().lower()
+                    if save_choice == 'y':
+                        title = input("Enter title (or press Enter for auto): ").strip()
+                        filepath = convo_manager.save_conversation(
+                            conversation_history,
+                            title if title else None
+                        )
+                        print(f"✅ Saved to: {filepath.name}")
+                
                 print("\n👋 SAKI: Goodbye! See you next time!\n")
                 break
             
@@ -98,6 +110,36 @@ def main():
                     print()
                 else:
                     print("\n📭 No saved conversations yet.\n")
+                continue
+            
+            # Check for load command
+            if user_input.lower().startswith('load'):
+                convos = convo_manager.list_conversations()
+                if not convos:
+                    print("\n📭 No saved conversations to load.\n")
+                    continue
+                
+                # Show list
+                print("\n📚 Saved Conversations:")
+                for i, c in enumerate(convos[:10], 1):
+                    print(f"  {i}. {c['title']} - {c['message_count']} messages")
+                
+                # Get choice
+                choice = input("\nEnter number to load (or 'cancel'): ").strip()
+                if choice.lower() == 'cancel':
+                    continue
+                
+                try:
+                    idx = int(choice) - 1
+                    if 0 <= idx < len(convos):
+                        filename = convos[idx]['filename']
+                        conversation_history = convo_manager.load_conversation(filename)
+                        print(f"\n✅ Loaded: {convos[idx]['title']}")
+                        print(f"📝 {len(conversation_history)} messages restored\n")
+                    else:
+                        print("\n❌ Invalid number\n")
+                except ValueError:
+                    print("\n❌ Please enter a number\n")
                 continue
             
             # Get AI response
