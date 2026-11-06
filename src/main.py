@@ -8,6 +8,7 @@ Run this file to start chatting with your AI companion.
 
 from ai_handler import AIHandler
 from config import Config
+from conversation_manager import ConversationManager
 import sys
 
 def print_welcome():
@@ -20,6 +21,8 @@ def print_welcome():
     print("  • Type your message and press Enter to chat")
     print("  • Type 'exit' or 'quit' to end the session")
     print("  • Type 'clear' to start fresh")
+    print("  • Type 'save' to save current conversation")
+    print("  • Type 'list' to see saved conversations")
     print("\n" + "-"*50 + "\n")
 
 
@@ -41,6 +44,9 @@ def main():
         
         # Step 2: Create AI handler
         ai_handler = AIHandler()
+        
+        # Step 2.5: Create conversation manager
+        convo_manager = ConversationManager()
         
         # Step 3: Show welcome message
         print_welcome()
@@ -67,6 +73,31 @@ def main():
             if user_input.lower() == 'clear':
                 conversation_history = []
                 print("\n🔄 Conversation cleared! Starting fresh.\n")
+                continue
+            
+            # Check for save command
+            if user_input.lower() == 'save':
+                if conversation_history:
+                    title = input("Enter a title (or press Enter for auto): ").strip()
+                    filepath = convo_manager.save_conversation(
+                        conversation_history, 
+                        title if title else None
+                    )
+                    print(f"\n💾 Conversation saved to: {filepath.name}\n")
+                else:
+                    print("\n⚠️  No conversation to save yet!\n")
+                continue
+            
+            # Check for list command
+            if user_input.lower() == 'list':
+                convos = convo_manager.list_conversations()
+                if convos:
+                    print("\n📚 Saved Conversations:")
+                    for i, c in enumerate(convos[:10], 1):
+                        print(f"  {i}. {c['title']} - {c['message_count']} messages")
+                    print()
+                else:
+                    print("\n📭 No saved conversations yet.\n")
                 continue
             
             # Get AI response
