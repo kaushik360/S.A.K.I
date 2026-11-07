@@ -78,7 +78,24 @@ class MemoryManager:
         Returns:
             List of relevant memory dicts
         """
-        # Search for relevant memories
+        # Handle meta-queries about memory itself
+        query_lower = query.lower()
+        meta_queries = ['what do you know about me', 'what do you remember', 
+                       'tell me what you know', 'what\'s in your memory',
+                       'what have you learned', 'do you remember me']
+        
+        is_meta_query = any(phrase in query_lower for phrase in meta_queries)
+        
+        if is_meta_query:
+            # Return ALL memories for meta-queries, not just relevant ones
+            all_memories = self.store.get_all_memories()
+            if all_memories:
+                print(f"🔍 Retrieved all {len(all_memories)} memories (meta-query)")
+                return all_memories[:limit * 2]  # Return more for overview questions
+            else:
+                return []
+        
+        # Normal query - search for relevant memories
         memories = self.store.search_memories(query, limit=limit)
         
         if memories:

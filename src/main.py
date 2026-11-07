@@ -159,11 +159,12 @@ def main():
             if user_input.lower() == 'memory list':
                 memories = memory_manager.list_all_memories()
                 if memories:
-                    print("\n🧠 Stored Memories:\n")
+                    print(f"\n🧠 Stored Memories ({len(memories)} total):\n")
                     for i, mem in enumerate(memories, 1):
                         print(f"{i}. [{mem['category']}] {mem['content']}")
                         print(f"   Created: {mem['created_at'][:10]} | Confidence: {mem['confidence']}")
-                        print()
+                        if i < len(memories):
+                            print()
                 else:
                     print("\n📭 No memories stored yet.\n")
                 continue
