@@ -34,24 +34,35 @@ class AIHandler:
         
         print(f"🧠 AI Handler initialized with model: {self.model}")
     
-    def get_response(self, user_message, conversation_history=None):
+    def get_response(self, user_message, conversation_history=None, memories=None):
         """
         Send a message to the AI and get a response.
         
         Parameters:
             user_message (str): What the user just typed
             conversation_history (list): Previous messages for context (optional)
+            memories (list): Relevant long-term memories (optional)
         
         Returns:
             str: The AI's response
         """
+        
+        # Build system prompt with optional memory context
+        system_content = self.system_prompt
+        
+        # Inject memories if provided
+        if memories and len(memories) > 0:
+            memory_context = "\n\n## Relevant Information About User:"
+            for mem in memories:
+                memory_context += f"\n- {mem['content']}"
+            system_content += memory_context
         
         # Build the messages list
         # This tells the AI: "Here's who you are, here's the conversation so far"
         messages = [
             {
                 "role": "system",
-                "content": self.system_prompt
+                "content": system_content
             }
         ]
         

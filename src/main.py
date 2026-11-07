@@ -9,6 +9,7 @@ Run this file to start chatting with your AI companion.
 from ai_handler import AIHandler
 from config import Config
 from conversation_manager import ConversationManager
+from memory_manager import MemoryManager
 import sys
 
 def print_welcome():
@@ -24,6 +25,7 @@ def print_welcome():
     print("  • Type 'save' to save current conversation")
     print("  • Type 'list' to see saved conversations")
     print("  • Type 'load' to restore a saved conversation")
+    print("  • Type 'memory' to manage long-term memory")
     print("\n" + "-"*50 + "\n")
 
 
@@ -48,6 +50,9 @@ def main():
         
         # Step 2.5: Create conversation manager
         convo_manager = ConversationManager()
+        
+        # Step 2.6: Create memory manager
+        memory_manager = MemoryManager()
         
         # Step 3: Show welcome message
         print_welcome()
@@ -142,15 +147,81 @@ def main():
                     print("\n❌ Please enter a number\n")
                 continue
             
+            # Memory commands
+            if user_input.lower() == 'memory':
+                print("\n🧠 Memory Commands:")
+                print("  • memory list - Show all stored memories")
+                print("  • memory search - Search memories by keyword")
+                print("  • memory stats - Show memory statistics")
+                print("  • memory clear - Clear all memories (with confirmation)\n")
+                continue
+            
+            if user_input.lower() == 'memory list':
+                memories = memory_manager.list_all_memories()
+                if memories:
+                    print("\n🧠 Stored Memories:\n")
+                    for i, mem in enumerate(memories, 1):
+                        print(f"{i}. [{mem['category']}] {mem['content']}")
+                        print(f"   Created: {mem['created_at'][:10]} | Confidence: {mem['confidence']}")
+                        print()
+                else:
+                    print("\n📭 No memories stored yet.\n")
+                continue
+            
+            if user_input.lower() == 'memory search':
+                query = input("Search query: ").strip()
+                if query:
+                    results = memory_manager.search_memories(query)
+                    if results:
+                        print(f"\n🔍 Found {len(results)} matches:\n")
+                        for i, mem in enumerate(results, 1):
+                            print(f"{i}. [{mem['category']}] {mem['content']}")
+                            print(f"   ID: {mem['id'][:8]}... | Confidence: {mem['confidence']}")
+                            print()
+                    else:
+                        print("\n❌ No matches found.\n")
+                continue
+            
+            if user_input.lower() == 'memory stats':
+                stats = memory_manager.get_statistics()
+                print(f"\n📊 Memory Statistics:")
+                print(f"   Total memories: {stats['total_memories']}")
+                print(f"\n   By category:")
+                for cat, count in stats['by_category'].items():
+                    if count > 0:
+                        print(f"     - {cat}: {count}")
+                print()
+                continue
+            
+            if user_input.lower() == 'memory clear':
+                confirm = input("\n⚠️  Clear ALL memories? This cannot be undone! (type 'YES' to confirm): ").strip()
+                if confirm == 'YES':
+                    if memory_manager.clear_all_memories():
+                        print("\n✅ All memories cleared.\n")
+                    else:
+                        print("\n❌ Failed to clear memories.\n")
+                else:
+                    print("\n❌ Cancelled.\n")
+                continue
+            
             # Get AI response
             print()  # Blank line for spacing
+            
+            # Retrieve relevant memories
+            relevant_memories = memory_manager.get_relevant_memories(user_input)
+            
+            # Get AI response with memory context
             ai_response = ai_handler.get_response(
                 user_message=user_input,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                memories=relevant_memories
             )
             
             # Display AI response
             print(f"🤖 SAKI: {ai_response}\n")
+            
+            # Extract and store new memories
+            memory_manager.extract_and_store(user_input, ai_response)
             
             # Add to conversation history for context
             conversation_history.append({
