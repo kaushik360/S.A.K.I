@@ -128,16 +128,16 @@ class MemoryStore:
                 print(f"⚠️  Duplicate memory detected (exact), skipping")
                 return None
             
-            # Fuzzy match: 80% word overlap
+            # Fuzzy match: 70% word overlap (catches similar meanings)
             content_words = set(content_normalized.split())
             memory_words = set(memory_normalized.split())
             
-            if len(content_words) > 0 and len(memory_words) > 0:
+            if len(content_words) > 2 and len(memory_words) > 2:  # Skip very short
                 overlap = content_words & memory_words
                 similarity = len(overlap) / max(len(content_words), len(memory_words))
                 
-                if similarity > 0.8:
-                    print(f"⚠️  Similar memory exists ({}% match), skipping".format(int(similarity * 100)))
+                if similarity > 0.7:  # 70% threshold
+                    print(f"⚠️  Similar memory exists ({int(similarity * 100)}% match), skipping")
                     return None
         
         # Create memory object
