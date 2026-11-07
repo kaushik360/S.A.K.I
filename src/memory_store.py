@@ -1,0 +1,354 @@
+"""
+Memory Store - Handles CRUD operations for long-term memory
+Provides low-level storage interface using JSON
+"""
+
+import json
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import List, Dict, Optional
+
+
+class MemoryStore:
+    """
+    Manages persistent storage of memories in JSON format.
+    Provides CRUD operations with automatic backup and validation.
+    """
+    
+    # Valid memory categories
+    CATEGORIES = [
+        'personal',
+        'preferences', 
+        'goals',
+        'interests',
+        'projects',
+        'decisions',
+        'learning'
+    ]
+    
+    def __init__(self, data_dir="data/memory"):
+        """Initialize memory store with specified directory."""
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        
+        self.memories_file = self.data_dir / "memories.json"
+        self.backup_file = self.data_dir / "memories_backup.json"
+        
+        # Load or initialize memories
+        self.memories = self._load_memories()
+    
+    def _load_memories(self) -> List[Dict]:
+        """Load memories from JSON file with error handling."""
+        if not self.memories_file.exists():
+            return []
+        
+        try:
+            with open(self.memories_file, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                
+            # Validate structure
+            if not isinstance(data, list):
+                print("⚠️  Memory file corrupted (not a list), resetting...")
+                return []
+            
+            return data
+            
+        except json.JSONDecodeError:
+            print("⚠️  Memory file corrupted (invalid JSON)")
+            
+            # Try to load backup
+            if self.backup_file.exists():
+                print("📂 Attempting to restore from backup...")
+                try:
+                    with open(self.backup_file, 'r', encoding='utf-8') as f:
+                        return json.load(f)
+                except:
+                    print("❌ Backup also corrupted, starting fresh")
+            
+            return []
+        
+        except Exception as e:
+            print(f"⚠️  Error loading memories: {e}")
+            return []
+    
+    def _save_memories(self) -> bool:
+        """Save memories to JSON file with backup."""
+        try:
+            # Create backup of existing file
+            if self.memories_file.exists():
+                with open(self.memories_file, 'r', encoding='utf-8') as f:
+                    backup_data = f.read()
+                with open(self.backup_file, 'w', encoding='utf-8') as f:
+                    f.write(backup_data)
+            
+            # Write new data
+            with open(self.memories_file, 'w', encoding='utf-8') as f:
+                json.dump(self.memories, f, indent=2, ensure_ascii=False)
+            
+            return True
+            
+        except Exception as e:
+            print(f"❌ Error saving memories: {e}")
+            return False
+    
+    def add_memory(self, content: str, category: str, 
+                   source: Optional[str] = None,
+                   confidence: str = "medium",
+                   metadata: Optional[Dict] = None) -> Optional[str]:
+        """
+        Add a new memory to the store.
+        
+        Args:
+            content: The memory text
+            category: Memory category (must be valid)
+            source: Optional source reference
+            confidence: Confidence level (low/medium/high)
+            metadata: Optional additional data
+        
+        Returns:
+            Memory ID if successful, None otherwise
+        """
+        # Validate category
+        if category not in self.CATEGORIES:
+            print(f"⚠️  Invalid category: {category}")
+            return None
+        
+        # Validate confidence
+        if confidence not in ['low', 'medium', 'high']:
+            confidence = 'medium'
+        
+        # Check for duplicate content
+        for memory in self.memories:
+            if memory['content'].lower() == content.lower():
+                print(f"⚠️  Duplicate memory detected, skipping")
+                return None
+        
+        # Create memory object
+        memory_id = str(uuid.uuid4())
+        now = datetime.now().isoformat()
+        
+        memory = {
+            'id': memory_id,
+            'content': content,
+            'category': category,
+            'created_at': now,
+            'updated_at': now,
+            'source': source,
+            'confidence': confidence,
+            'metadata': metadata or {}
+        }
+        
+        # Add to memories
+        self.memories.append(memory)
+        
+        # Save to disk
+        if self._save_memories():
+            return memory_id
+        else:
+            # Rollback on save failure
+            self.memories.pop()
+            return None
+    
+    def get_memory(self, memory_id: str) -> Optional[Dict]:
+        """Retrieve a specific memory by ID."""
+        for memory in self.memories:
+            if memory['id'] == memory_id:
+                return memory.copy()
+        return None
+    
+    def get_all_memories(self) -> List[Dict]:
+        """Retrieve all memories."""
+        return [m.copy() for m in self.memories]
+    
+    def get_memories_by_category(self, category: str) -> List[Dict]:
+        """Retrieve all memories in a specific category."""
+        if category not in self.CATEGORIES:
+            return []
+        
+        return [m.copy() for m in self.memories if m['category'] == category]
+    
+    def search_memories(self, query: str, limit: int = 5) -> List[Dict]:
+        """
+        Search memories by keyword matching.
+        
+        Args:
+            query: Search query string
+            limit: Maximum results to return
+        
+        Returns:
+            List of matching memories, sorted by relevance
+        """
+        query_lower = query.lower()
+        query_words = set(query_lower.split())
+        
+        results = []
+        
+        for memory in self.memories:
+            content_lower = memory['content'].lower()
+            
+            # Exact match scores highest
+            if query_lower in content_lower:
+                score = 100
+            else:
+                # Word overlap scoring
+                content_words = set(content_lower.split())
+                overlap = query_words & content_words
+                score = len(overlap) * 10
+            
+            if score > 0:
+                results.append({
+                    'memory': memory.copy(),
+                    'score': score
+                })
+        
+        # Sort by score descending
+        results.sort(key=lambda x: x['score'], reverse=True)
+        
+        return [r['memory'] for r in results[:limit]]
+    
+    def update_memory(self, memory_id: str, content: Optional[str] = None,
+                     category: Optional[str] = None,
+                     confidence: Optional[str] = None,
+                     metadata: Optional[Dict] = None) -> bool:
+        """
+        Update an existing memory.
+        
+        Args:
+            memory_id: ID of memory to update
+            content: New content (optional)
+            category: New category (optional)
+            confidence: New confidence level (optional)
+            metadata: Additional metadata to merge (optional)
+        
+        Returns:
+            True if successful, False otherwise
+        """
+        for i, memory in enumerate(self.memories):
+            if memory['id'] == memory_id:
+                # Update fields if provided
+                if content is not None:
+                    memory['content'] = content
+                
+                if category is not None:
+                    if category not in self.CATEGORIES:
+                        print(f"⚠️  Invalid category: {category}")
+                        return False
+                    memory['category'] = category
+                
+                if confidence is not None:
+                    if confidence in ['low', 'medium', 'high']:
+                        memory['confidence'] = confidence
+                
+                if metadata is not None:
+                    memory['metadata'].update(metadata)
+                
+                # Update timestamp
+                memory['updated_at'] = datetime.now().isoformat()
+                
+                # Save changes
+                return self._save_memories()
+        
+        print(f"⚠️  Memory not found: {memory_id}")
+        return False
+    
+    def delete_memory(self, memory_id: str) -> bool:
+        """Delete a memory by ID."""
+        for i, memory in enumerate(self.memories):
+            if memory['id'] == memory_id:
+                self.memories.pop(i)
+                return self._save_memories()
+        
+        print(f"⚠️  Memory not found: {memory_id}")
+        return False
+    
+    def clear_all_memories(self) -> bool:
+        """Delete all memories. Use with caution!"""
+        self.memories = []
+        return self._save_memories()
+    
+    def get_stats(self) -> Dict:
+        """Get statistics about stored memories."""
+        category_counts = {}
+        for category in self.CATEGORIES:
+            category_counts[category] = len([m for m in self.memories if m['category'] == category])
+        
+        return {
+            'total_memories': len(self.memories),
+            'by_category': category_counts,
+            'oldest': min((m['created_at'] for m in self.memories), default=None),
+            'newest': max((m['created_at'] for m in self.memories), default=None)
+        }
+
+
+# Test functionality if run directly
+if __name__ == "__main__":
+    print("Testing Memory Store...\n")
+    
+    # Initialize store
+    store = MemoryStore()
+    print(f"✅ Initialized with {len(store.memories)} existing memories\n")
+    
+    # Test: Add memory
+    print("Test 1: Adding memories")
+    id1 = store.add_memory(
+        content="User is preparing for MHT CET 2027",
+        category="goals",
+        confidence="high"
+    )
+    print(f"✅ Added memory: {id1}\n")
+    
+    id2 = store.add_memory(
+        content="User is building a personal AI companion called SAKI",
+        category="projects",
+        confidence="high"
+    )
+    print(f"✅ Added memory: {id2}\n")
+    
+    id3 = store.add_memory(
+        content="User prefers Python for backend development",
+        category="preferences",
+        confidence="medium"
+    )
+    print(f"✅ Added memory: {id3}\n")
+    
+    # Test: Duplicate detection
+    print("Test 2: Duplicate detection")
+    dup = store.add_memory(
+        content="User is preparing for MHT CET 2027",
+        category="goals"
+    )
+    print(f"Expected None, got: {dup}\n")
+    
+    # Test: Search
+    print("Test 3: Search")
+    results = store.search_memories("exam preparation")
+    print(f"✅ Found {len(results)} results for 'exam preparation'")
+    for r in results:
+        print(f"   - {r['content'][:50]}...\n")
+    
+    # Test: Get by category
+    print("Test 4: Get by category")
+    goals = store.get_memories_by_category("goals")
+    print(f"✅ Found {len(goals)} goals:\n")
+    for g in goals:
+        print(f"   - {g['content']}\n")
+    
+    # Test: Update
+    print("Test 5: Update memory")
+    success = store.update_memory(id1, confidence="very_high")
+    print(f"✅ Update result: {success}\n")
+    
+    # Test: Stats
+    print("Test 6: Statistics")
+    stats = store.get_stats()
+    print(f"✅ Total memories: {stats['total_memories']}")
+    print(f"✅ By category: {stats['by_category']}\n")
+    
+    # Test: Delete
+    print("Test 7: Delete memory")
+    success = store.delete_memory(id3)
+    print(f"✅ Delete result: {success}")
+    print(f"✅ Remaining memories: {len(store.memories)}\n")
+    
+    print("All tests complete! ✅")

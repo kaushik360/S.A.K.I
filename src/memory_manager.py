@@ -1,0 +1,197 @@
+"""
+Memory Manager - Orchestrates long-term memory system
+Main interface between conversation flow and memory storage
+"""
+
+from memory_store import MemoryStore
+from memory_extractor import MemoryExtractor
+from typing import List, Dict, Optional
+
+
+class MemoryManager:
+    """
+    High-level memory management system.
+    Handles extraction, storage, retrieval, and user operations.
+    """
+    
+    def __init__(self):
+        """Initialize memory manager with store and extractor."""
+        self.store = MemoryStore()
+        self.extractor = MemoryExtractor()
+        self.message_count = 0  # Track messages for extraction throttling
+        
+        print(f"🧠 Memory Manager initialized with {len(self.store.memories)} existing memories")
+    
+    def extract_and_store(self, user_message: str, assistant_message: str, 
+                          source: Optional[str] = None) -> int:
+        """
+        Analyze conversation and store any important memories.
+        
+        Args:
+            user_message: What the user said
+            assistant_message: How assistant responded
+            source: Optional source reference
+        
+        Returns:
+            Number of new memories stored
+        """
+        self.message_count += 1
+        
+        # Check if we should extract (throttling)
+        if not self.extractor.should_extract(self.message_count):
+            return 0
+        
+        # Extract memories
+        extracted = self.extractor.extract_memories(user_message, assistant_message)
+        
+        if not extracted:
+            return 0
+        
+        # Store each extracted memory
+        stored_count = 0
+        for memory_data in extracted:
+            memory_id = self.store.add_memory(
+                content=memory_data['content'],
+                category=memory_data['category'],
+                confidence=memory_data['confidence'],
+                source=source,
+                metadata={
+                    'original_user_message': user_message[:200],  # First 200 chars
+                    'original_assistant_message': assistant_message[:200]
+                }
+            )
+            
+            if memory_id:
+                stored_count += 1
+                print(f"💾 New memory: [{memory_data['category']}] {memory_data['content'][:60]}...")
+        
+        return stored_count
+    
+    def get_relevant_memories(self, query: str, limit: int = 3) -> List[Dict]:
+        """
+        Retrieve memories relevant to the current query.
+        
+        Args:
+            query: User's current message
+            limit: Maximum memories to return
+        
+        Returns:
+            List of relevant memory dicts
+        """
+        # Search for relevant memories
+        memories = self.store.search_memories(query, limit=limit)
+        
+        if memories:
+            print(f"🔍 Retrieved {len(memories)} relevant memories")
+        
+        return memories
+    
+    def format_memories_for_context(self, memories: List[Dict]) -> str:
+        """
+        Format memories into text for AI context injection.
+        
+        Args:
+            memories: List of memory dicts
+        
+        Returns:
+            Formatted string for system prompt
+        """
+        if not memories:
+            return ""
+        
+        context = "\n\n## Relevant Information About User:\n"
+        for mem in memories:
+            context += f"- {mem['content']}\n"
+        
+        return context
+    
+    def list_all_memories(self, category: Optional[str] = None) -> List[Dict]:
+        """
+        List all memories, optionally filtered by category.
+        
+        Args:
+            category: Optional category filter
+        
+        Returns:
+            List of memory dicts
+        """
+        if category:
+            return self.store.get_memories_by_category(category)
+        else:
+            return self.store.get_all_memories()
+    
+    def search_memories(self, query: str) -> List[Dict]:
+        """Search memories by keyword."""
+        return self.store.search_memories(query, limit=10)
+    
+    def delete_memory(self, memory_id: str) -> bool:
+        """Delete a specific memory."""
+        return self.store.delete_memory(memory_id)
+    
+    def clear_all_memories(self) -> bool:
+        """Delete all memories. Use with caution!"""
+        return self.store.clear_all_memories()
+    
+    def get_statistics(self) -> Dict:
+        """Get memory statistics."""
+        return self.store.get_stats()
+    
+    def reset_message_count(self):
+        """Reset extraction throttling counter (e.g., on new session)."""
+        self.message_count = 0
+
+
+# Test functionality
+if __name__ == "__main__":
+    print("Testing Memory Manager...\n")
+    
+    # Initialize manager
+    manager = MemoryManager()
+    print()
+    
+    # Test 1: Extract and store from conversation
+    print("Test 1: Extract and store")
+    user_msg = "I'm preparing for MHT CET 2027 and need help with physics."
+    asst_msg = "I'd be happy to help you prepare for MHT CET 2027! Physics is an important subject. What topics are you currently studying?"
+    
+    count = manager.extract_and_store(user_msg, asst_msg, source="test_session")
+    print(f"✅ Stored {count} new memories\n")
+    
+    # Test 2: Retrieve relevant memories
+    print("Test 2: Retrieve relevant")
+    query = "Help me study for my exam"
+    relevant = manager.get_relevant_memories(query)
+    print(f"✅ Found {len(relevant)} relevant memories:")
+    for mem in relevant:
+        print(f"   - {mem['content'][:60]}...")
+    print()
+    
+    # Test 3: Format for context
+    print("Test 3: Format for AI context")
+    context = manager.format_memories_for_context(relevant)
+    print(f"✅ Formatted context:\n{context}")
+    
+    # Test 4: List by category
+    print("Test 4: List by category")
+    goals = manager.list_all_memories(category="goals")
+    print(f"✅ Found {len(goals)} goal memories")
+    for g in goals:
+        print(f"   - {g['content']}")
+    print()
+    
+    # Test 5: Statistics
+    print("Test 5: Statistics")
+    stats = manager.get_statistics()
+    print(f"✅ Total memories: {stats['total_memories']}")
+    print(f"✅ By category: {stats['by_category']}")
+    print()
+    
+    # Test 6: Search
+    print("Test 6: Search")
+    results = manager.search_memories("exam")
+    print(f"✅ Found {len(results)} matches for 'exam':")
+    for r in results:
+        print(f"   - {r['content'][:60]}...")
+    print()
+    
+    print("All tests complete! ✅")
