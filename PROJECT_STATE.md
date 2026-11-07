@@ -283,8 +283,10 @@ SAKI/
 - Filters sensitive information (passwords, API keys, etc.)
 
 **Throttling Schedule:**
-- Messages 2, 5, 10, then every 5 messages
-- Prevents excessive API usage
+- Messages 1, 2, 3: Extract (capture early info like names)
+- Messages 5, 10: Extract
+- Then every 5 messages
+- **On exit**: Force extraction of last exchange
 
 **Safety Features:**
 - Sensitive pattern detection (regex-based)
@@ -414,6 +416,7 @@ GROQ_API_KEY=gsk_your_actual_key_here
 | `memory list` | Display all stored memories |
 | `memory search` | Search memories by keyword |
 | `memory stats` | Show memory statistics |
+| `memory extract` | Force extraction from last message |
 | `memory dedupe` | Remove duplicate memories |
 | `memory clear` | Clear all memories (requires YES confirmation) |
 
@@ -457,7 +460,9 @@ These trigger full memory retrieval:
 - May occasionally miss important info
 - May rarely extract irrelevant info
 
-**Mitigation**: User can delete unwanted memories via `memory list` + `memory delete`
+**Mitigation**: User can delete unwanted memories via `memory list` + manual deletion
+
+**Note**: Extraction now happens more aggressively (messages 1-3) and on exit to reduce missed info
 
 #### 3. No Memory Editing UI
 **Issue**: Can delete but not edit memories directly
