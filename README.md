@@ -11,6 +11,21 @@ SAKI is my personal AI companion project - a portfolio piece and practical tool 
 - Smart home integration (future)
 
 ## Current Status
+
+**Stage 3 - Intelligent Long-Term Memory** ✅ **COMPLETE!**
+- [x] AI-assisted memory extraction
+- [x] Persistent JSON storage with backup
+- [x] Intelligent context retrieval
+- [x] Memory injection into AI responses
+- [x] User commands (list, search, stats, clear)
+- [x] Cross-session persistence
+- [x] Privacy-focused local storage
+
+**Stage 2 - Conversation Persistence** ✅ **COMPLETE!**
+- [x] Save/load conversations
+- [x] Auto-save on exit
+- [x] Interactive conversation picker
+
 **Stage 1 - Core AI** ✅ **COMPLETE!**
 - [x] Project setup
 - [x] Basic chat functionality
@@ -19,7 +34,7 @@ SAKI is my personal AI companion project - a portfolio piece and practical tool 
 - [x] Error handling
 - [x] Interactive terminal interface
 
-**🎉 SAKI is now fully functional for conversations!**
+**🎉 SAKI now has intelligent, persistent memory!**
 
 ### Try it now:
 ```powershell
@@ -27,7 +42,9 @@ cd D:\SAKI
 python src\main.py
 ```
 
-See `docs/How_to_Run_SAKI.md` for detailed usage guide.
+Tell SAKI about your goals, then close and reopen - it remembers!
+
+See `docs/Stage_3_Summary.md` for complete documentation.
 
 ## Tech Stack
 - **Language**: Python 3.10
