@@ -11,6 +11,8 @@ from config import Config
 from conversation_manager import ConversationManager
 from memory_manager import MemoryManager
 import sys
+import signal
+import atexit
 
 def print_welcome():
     """Display SAKI's welcome message."""
@@ -39,6 +41,29 @@ def main():
     3. Starts a conversation loop
     4. Handles user input and AI responses
     """
+    
+    # Global references for cleanup handlers
+    global conversation_history, memory_manager
+    
+    # Cleanup function for unexpected exits
+    def cleanup_on_exit():
+        """Run final extraction when window closes unexpectedly."""
+        if 'conversation_history' in globals() and conversation_history and len(conversation_history) >= 2:
+            try:
+                print("\n💭 Saving final memories before exit...")
+                last_user = conversation_history[-2]['content'] if len(conversation_history) >= 2 else ""
+                last_asst = conversation_history[-1]['content'] if len(conversation_history) >= 1 else ""
+                if last_user and last_asst and 'memory_manager' in globals():
+                    memory_manager.message_count = 999
+                    stored = memory_manager.extract_and_store(last_user, last_asst)
+                    if stored > 0:
+                        print(f"✅ Stored {stored} final memory/memories")
+            except:
+                pass  # Silent fail on cleanup
+    
+    # Register cleanup handlers
+    atexit.register(cleanup_on_exit)
+    signal.signal(signal.SIGINT, lambda sig, frame: (cleanup_on_exit(), sys.exit(0)))
     
     try:
         # Step 1: Validate configuration (check API key exists)
