@@ -118,11 +118,27 @@ class MemoryStore:
         if confidence not in ['low', 'medium', 'high']:
             confidence = 'medium'
         
-        # Check for duplicate content
+        # Check for duplicate content (fuzzy matching)
+        content_normalized = content.lower().strip()
         for memory in self.memories:
-            if memory['content'].lower() == content.lower():
-                print(f"⚠️  Duplicate memory detected, skipping")
+            memory_normalized = memory['content'].lower().strip()
+            
+            # Exact match
+            if memory_normalized == content_normalized:
+                print(f"⚠️  Duplicate memory detected (exact), skipping")
                 return None
+            
+            # Fuzzy match: 80% word overlap
+            content_words = set(content_normalized.split())
+            memory_words = set(memory_normalized.split())
+            
+            if len(content_words) > 0 and len(memory_words) > 0:
+                overlap = content_words & memory_words
+                similarity = len(overlap) / max(len(content_words), len(memory_words))
+                
+                if similarity > 0.8:
+                    print(f"⚠️  Similar memory exists ({}% match), skipping".format(int(similarity * 100)))
+                    return None
         
         # Create memory object
         memory_id = str(uuid.uuid4())

@@ -153,6 +153,7 @@ def main():
                 print("  • memory list - Show all stored memories")
                 print("  • memory search - Search memories by keyword")
                 print("  • memory stats - Show memory statistics")
+                print("  • memory dedupe - Remove duplicate memories")
                 print("  • memory clear - Clear all memories (with confirmation)\n")
                 continue
             
@@ -203,6 +204,40 @@ def main():
                         print("\n❌ Failed to clear memories.\n")
                 else:
                     print("\n❌ Cancelled.\n")
+                continue
+            
+            if user_input.lower() == 'memory dedupe':
+                # Remove duplicate memories
+                memories = memory_manager.list_all_memories()
+                seen = {}
+                duplicates = []
+                
+                for mem in memories:
+                    content_norm = mem['content'].lower().strip()
+                    words = set(content_norm.split())
+                    
+                    # Check for similar memories
+                    is_dup = False
+                    for seen_content, seen_id in seen.items():
+                        seen_words = set(seen_content.split())
+                        overlap = words & seen_words
+                        similarity = len(overlap) / max(len(words), len(seen_words))
+                        
+                        if similarity > 0.8:
+                            duplicates.append(mem['id'])
+                            is_dup = True
+                            break
+                    
+                    if not is_dup:
+                        seen[content_norm] = mem['id']
+                
+                if duplicates:
+                    print(f"\n🔍 Found {len(duplicates)} duplicate(s)")
+                    for dup_id in duplicates:
+                        memory_manager.delete_memory(dup_id)
+                    print(f"✅ Removed {len(duplicates)} duplicate(s)\n")
+                else:
+                    print("\n✅ No duplicates found.\n")
                 continue
             
             # Get AI response
