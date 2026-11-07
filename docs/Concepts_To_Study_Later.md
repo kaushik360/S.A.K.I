@@ -86,6 +86,35 @@ This tracks technical concepts used in SAKI that you can study with your coding 
 
 ---
 
+## Stage 3 - Intelligent Long-Term Memory
+
+### Memory System Concepts
+- [ ] UUID generation for unique identifiers
+- [ ] JSON serialization of complex objects
+- [ ] Backup and recovery patterns
+- [ ] Keyword extraction algorithms
+- [ ] Prompt engineering for extraction
+- [ ] Confidence scoring in AI outputs
+- [ ] Throttling and rate limiting strategies
+
+### Advanced Python
+- [ ] Type hints (Optional, List, Dict)
+- [ ] String methods (strip, split, lower)
+- [ ] Regular expressions (re.search, patterns)
+- [ ] List comprehensions for filtering
+- [ ] Dictionary comprehensions
+- [ ] Set operations for keyword matching
+- [ ] Generator expressions
+
+### Data Management
+- [ ] CRUD operations (Create, Read, Update, Delete)
+- [ ] Data validation strategies
+- [ ] Duplicate detection algorithms
+- [ ] Search relevance scoring
+- [ ] Data migration patterns
+
+---
+
 ## Advanced Topics (Future)
 
 ### Concurrency
