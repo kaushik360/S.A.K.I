@@ -28,13 +28,13 @@ class MemoryExtractor:
     
     # Patterns to exclude (sensitive information)
     SENSITIVE_PATTERNS = [
-        r'password',
+        r'\bpassword\b',
         r'api[_\s]?key',
-        r'secret',
-        r'token',
+        r'\bsecret[_\s]?(key|token|password|code)\b',  # More specific
+        r'\btoken\b',
         r'credit[_\s]?card',
         r'\d{16}',  # Credit card numbers
-        r'ssn',
+        r'\bssn\b',
         r'social[_\s]?security'
     ]
     
