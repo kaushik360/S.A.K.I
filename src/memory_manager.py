@@ -78,13 +78,36 @@ class MemoryManager:
         Returns:
             List of relevant memory dicts
         """
-        # Handle meta-queries about memory itself
+        # Handle meta-queries about memory itself (flexible matching)
         query_lower = query.lower()
-        meta_queries = ['what do you know about me', 'what do you remember', 
-                       'tell me what you know', 'what\'s in your memory',
-                       'what have you learned', 'do you remember me']
         
-        is_meta_query = any(phrase in query_lower for phrase in meta_queries)
+        # Check for meta-query keywords
+        meta_keywords = [
+            ('know', 'about', 'me'),
+            ('remember', 'about', 'me'),
+            ('memory', 'about', 'me'),
+            ('tell', 'me', 'what'),
+            ('information', 'about', 'me'),
+            ('learned', 'about', 'me')
+        ]
+        
+        is_meta_query = False
+        for keywords in meta_keywords:
+            if all(kw in query_lower for kw in keywords):
+                is_meta_query = True
+                break
+        
+        # Also check exact phrases
+        exact_phrases = [
+            'what do you know',
+            'what do you remember',
+            'tell me about me',
+            'what\'s in your memory',
+            'do you remember me'
+        ]
+        
+        if not is_meta_query:
+            is_meta_query = any(phrase in query_lower for phrase in exact_phrases)
         
         if is_meta_query:
             # Return ALL memories for meta-queries, not just relevant ones
