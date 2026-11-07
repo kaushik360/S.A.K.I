@@ -72,6 +72,18 @@ def main():
             
             # Check for exit commands
             if user_input.lower() in ['exit', 'quit', 'bye']:
+                # Final memory extraction if conversation exists
+                if conversation_history and len(conversation_history) >= 2:
+                    print("\n💭 Extracting final memories...")
+                    # Force extraction of last exchange
+                    last_user = conversation_history[-2]['content'] if len(conversation_history) >= 2 else ""
+                    last_asst = conversation_history[-1]['content'] if len(conversation_history) >= 1 else ""
+                    if last_user and last_asst:
+                        memory_manager.message_count = 999  # Force extraction
+                        stored = memory_manager.extract_and_store(last_user, last_asst)
+                        if stored > 0:
+                            print(f"✅ Stored {stored} final memory/memories")
+                
                 # Auto-save if conversation exists
                 if conversation_history and len(conversation_history) > 0:
                     save_choice = input("\n💾 Save this conversation? (y/n): ").strip().lower()
@@ -153,6 +165,7 @@ def main():
                 print("  • memory list - Show all stored memories")
                 print("  • memory search - Search memories by keyword")
                 print("  • memory stats - Show memory statistics")
+                print("  • memory extract - Force extract from last message")
                 print("  • memory dedupe - Remove duplicate memories")
                 print("  • memory clear - Clear all memories (with confirmation)\n")
                 continue
@@ -204,6 +217,25 @@ def main():
                         print("\n❌ Failed to clear memories.\n")
                 else:
                     print("\n❌ Cancelled.\n")
+                continue
+            
+            if user_input.lower() == 'memory extract':
+                # Manual extraction from last exchange
+                if len(conversation_history) >= 2:
+                    last_user = conversation_history[-2]['content']
+                    last_asst = conversation_history[-1]['content']
+                    print("\n💭 Extracting memories from last exchange...")
+                    # Force extraction
+                    old_count = memory_manager.message_count
+                    memory_manager.message_count = 999  # Force extraction
+                    stored = memory_manager.extract_and_store(last_user, last_asst)
+                    memory_manager.message_count = old_count  # Restore
+                    if stored > 0:
+                        print(f"✅ Stored {stored} memory/memories\n")
+                    else:
+                        print("ℹ️  No new memories extracted\n")
+                else:
+                    print("\n⚠️  No conversation to extract from yet.\n")
                 continue
             
             if user_input.lower() == 'memory dedupe':

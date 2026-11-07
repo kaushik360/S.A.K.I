@@ -185,8 +185,10 @@ Extract memories:"""
         Returns:
             True if extraction should run
         """
-        # Extract on messages 2, 5, 10, then every 5 messages
-        if message_count == 2 or message_count == 5 or message_count == 10:
+        # Extract aggressively early (messages 1-3), then throttle
+        if message_count <= 3:
+            return True
+        if message_count == 5 or message_count == 10:
             return True
         if message_count > 10 and message_count % 5 == 0:
             return True
