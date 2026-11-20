@@ -35,6 +35,7 @@ interface ActiveRecording {
 export function useVoiceRecorder() {
   const [recording, setRecording] = useState(false)
   const active = useRef<ActiveRecording | null>(null)
+  const currentLevel = useRef(0)   // live mic loudness, for the avatar
   const starting = useRef<Promise<string | null> | null>(null)
   const autoStop = useRef<number | undefined>(undefined)
 
@@ -80,7 +81,9 @@ export function useVoiceRecorder() {
         analyser.getFloatTimeDomainData(samples)
         let sum = 0
         for (const s of samples) sum += s * s
-        rec.peak = Math.max(rec.peak, Math.sqrt(sum / samples.length))
+        const rms = Math.sqrt(sum / samples.length)
+        rec.peak = Math.max(rec.peak, rms)
+        currentLevel.current = rms
       }, 50)
 
       recorder.ondataavailable = e => { if (e.data.size > 0) rec.chunks.push(e.data) }
@@ -101,6 +104,7 @@ export function useVoiceRecorder() {
     const rec = active.current
     if (!rec) return { ok: false, reason: '' }
     active.current = null
+    currentLevel.current = 0
     setRecording(false)
 
     // Wait for MediaRecorder to hand over the final piece of audio.
@@ -129,5 +133,11 @@ export function useVoiceRecorder() {
     active.current?.cleanup()
   }, [])
 
-  return { supported, recording, start: startWithLimit, stop }
+  /** How loud you are speaking right now: 0..1 (0 when not recording). */
+  const getLevel = useCallback(
+    () => (active.current ? Math.min(1, currentLevel.current * 6) : 0), [])
+
+  return { supported, recording, start: startWithLimit, stop, getLevel }
 }
+
+export type VoiceRecorder = ReturnType<typeof useVoiceRecorder>

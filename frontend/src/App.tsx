@@ -4,6 +4,7 @@ import ModelDebugPanel from './components/ModelDebugPanel'
 import ErrorBoundary from './components/ErrorBoundary'
 import ChatPanel from './components/Panels/ChatPanel'
 import { useSakiSocket } from './hooks/useSakiSocket'
+import { useVoiceRecorder } from './hooks/useVoiceRecorder'
 import { isTypingTarget } from './utils/keyboard'
 
 function App() {
@@ -12,6 +13,10 @@ function App() {
   // Connection to the Python backend. It lives here in App (not inside
   // ChatPanel) so the avatar can also react to sakiState in a later phase.
   const saki = useSakiSocket()
+
+  // Microphone recorder: used by the chat panel's 🎤 button, and watched by
+  // the avatar so she reacts while you talk.
+  const recorder = useVoiceRecorder()
 
   // Toggle debug panel with 'D' key.
   // useEffect (not useState) is the correct place for listeners: React
@@ -48,6 +53,8 @@ function App() {
             sakiState: saki.sakiState,
             speaking: saki.speaking,
             getSpeechLevel: saki.getSpeechLevel,
+            listening: recorder.recording,
+            getListenLevel: recorder.getLevel,
           }} />
         </Suspense>
       </ErrorBoundary>
@@ -62,6 +69,7 @@ function App() {
         voiceEnabled={saki.voiceEnabled}
         voiceAvailable={saki.voiceAvailable}
         sttAvailable={saki.sttAvailable}
+        recorder={recorder}
         onSend={saki.sendMessage}
         onSendAudio={saki.sendAudio}
         onToggleVoice={saki.setVoice}

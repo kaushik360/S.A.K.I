@@ -77,7 +77,9 @@ const wander = (t: number, seed: number) =>
   0.5 * Math.sin(t * 0.31 + seed) + 0.3 * Math.sin(t * 0.17 + seed * 2.1) + 0.2 * Math.sin(t * 0.53 + seed * 0.7)
 
 export class AvatarMotion {
-  private level = 0                                 // smoothed voice loudness
+  private level = 0                                 // smoothed loudness of SAKI's voice
+  private userLevel = 0                             // smoothed loudness of YOUR voice
+  private attention = 0                             // 0 = idle wandering, 1 = focused on you
   private mood = { yaw: 0, pitch: 0, roll: 0, lean: 0 }  // smoothed state pose
 
   /** amount: 1 = normal, smaller = calmer (used for "reduce motion"). */
@@ -92,10 +94,20 @@ export class AvatarMotion {
     const raw = s.speaking ? s.getSpeechLevel() : 0
     this.level += (raw - this.level) * ease(raw > this.level ? 18 : 6)
 
+    // "Listening" = you are holding 🎤, or the server is transcribing what you said.
+    const listening = s.listening || s.sakiState === 'transcribing'
+
+    // Your voice: react a bit slower than to her own (calm "mm-hm" nods, not twitching).
+    const userRaw = s.listening ? s.getListenLevel() : 0
+    this.userLevel += (userRaw - this.userLevel) * ease(userRaw > this.userLevel ? 6 : 2)
+
+    // While listening she stops glancing around and looks at you.
+    this.attention += ((listening ? 1 : 0) - this.attention) * ease(3)
+
     // Body language per state (degrees). Changes blend in over ~0.5 s.
     const target =
-      s.sakiState === 'thinking'     ? { yaw: 5, pitch: -3, roll: 3.5, lean: 0 }   // glance up/aside, tilt
-      : s.sakiState === 'transcribing' ? { yaw: 0, pitch: 1.5, roll: -3, lean: 1.5 } // lean in, listening
+      listening                    ? { yaw: 0, pitch: 2, roll: -4, lean: 2 }     // lean in, head tilted
+      : s.sakiState === 'thinking' ? { yaw: 5, pitch: -3, roll: 3.5, lean: 0 }   // glance up/aside, tilt
       : { yaw: 0, pitch: 0, roll: 0, lean: 0 }
     const k = ease(4)
     this.mood.yaw += (target.yaw - this.mood.yaw) * k
@@ -107,10 +119,14 @@ export class AvatarMotion {
     // Normal speech measures ~0.3-0.6; stretch it so ordinary talking gives a visible nod.
     const talk = Math.min(1, this.level * 1.7)
 
-    // Head + neck: idle look-around + state pose + nodding with the voice.
-    const yaw = clamp(a * (3 * wander(t, 1) + this.mood.yaw + 2 * talk * Math.sin(t * 1.7)), LIMIT.yaw)
-    const pitch = clamp(a * (1.5 * wander(t, 4) + this.mood.pitch + 4 * talk), LIMIT.pitch)
-    const roll = clamp(a * (1.2 * wander(t, 7) + this.mood.roll), LIMIT.roll)
+    // Slow, gentle nods while you're talking (active listening).
+    const nodAlong = 2.2 * Math.min(1, this.userLevel * 1.5) * (0.5 + 0.5 * Math.sin(t * 2.4))
+    const roam = 1 - 0.75 * this.attention   // less looking around while focused on you
+
+    // Head + neck: idle look-around + state pose + nodding with her / your voice.
+    const yaw = clamp(a * (3 * roam * wander(t, 1) + this.mood.yaw + 2 * talk * Math.sin(t * 1.7)), LIMIT.yaw)
+    const pitch = clamp(a * (1.5 * roam * wander(t, 4) + this.mood.pitch + 4 * talk + nodAlong), LIMIT.pitch)
+    const roll = clamp(a * (1.2 * roam * wander(t, 7) + this.mood.roll), LIMIT.roll)
     // The neck takes about a third of the motion so the bend is spread out.
     pose(this.rig.neck, yaw * 0.35, pitch * 0.35, roll * 0.35)
     pose(this.rig.head, yaw * 0.65, pitch * 0.65, roll * 0.65)

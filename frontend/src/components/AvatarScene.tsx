@@ -8,6 +8,7 @@ import GridFloor from './GridFloor'
 import ThemeToggle from './ThemeToggle'
 import { isTypingTarget } from '../utils/keyboard'
 import MoodLight from './MoodLight'
+import CameraLayout from './CameraLayout'
 import type { AvatarSignals } from '../types/avatar'
 
 function AvatarScene({ signals }: { signals: AvatarSignals }) {
@@ -83,6 +84,9 @@ function AvatarScene({ signals }: { signals: AvatarSignals }) {
           position={[0, 4, -5]}
           intensity={0.4}
         />
+
+        {/* Centre SAKI in the space next to (or above) the chat panel */}
+        <CameraLayout />
 
         {/* Soft coloured light that reflects SAKI's state */}
         <MoodLight signals={signals} />

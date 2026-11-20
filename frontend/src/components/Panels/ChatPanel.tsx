@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import type { ChatMessage, ConnectionStatus, SakiState } from '../../types/chat'
-import { useVoiceRecorder } from '../../hooks/useVoiceRecorder'
+import type { VoiceRecorder } from '../../hooks/useVoiceRecorder'
 import '../../styles/chat.css'
 
 // Same limit as MAX_MESSAGE_CHARS in src/api_server.py
@@ -20,6 +20,9 @@ interface ChatPanelProps {
   voiceEnabled: boolean
   voiceAvailable: boolean
   sttAvailable: boolean
+  // The microphone recorder lives in App, so the avatar can also see when
+  // you're talking (it leans in and nods along).
+  recorder: VoiceRecorder
   onSend: (text: string) => boolean
   onSendAudio: (audio: Blob) => boolean
   onToggleVoice: (enabled: boolean) => void
@@ -35,14 +38,13 @@ interface ChatPanelProps {
 function ChatPanel(props: ChatPanelProps) {
   const {
     messages, status, sakiState, speaking,
-    voiceEnabled, voiceAvailable, sttAvailable,
+    voiceEnabled, voiceAvailable, sttAvailable, recorder,
     onSend, onSendAudio, onToggleVoice, onStopSpeaking, onClear,
   } = props
 
   const [draft, setDraft] = useState('')
   const [hint, setHint] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
-  const recorder = useVoiceRecorder()
   const holding = useRef(false)
 
   const online = status === 'online'

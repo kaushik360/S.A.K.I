@@ -34,6 +34,23 @@ export const CONFIG = {
     ORBIT_ENABLED_DEFAULT: false, // OrbitControls off by default
   },
 
+  // Screen space taken by the chat panel, so the avatar can be centred in
+  // the free area. Keep in sync with .chat-panel in src/styles/chat.css.
+  LAYOUT: {
+    PANEL_SPACE_PX: 380,        // wide screens: panel width 360 + 20 margin, on the left
+    NARROW_BREAKPOINT_PX: 700,  // at or below this width the panel docks at the bottom
+    NARROW_PANEL_HEIGHT: 0.45,  // ...and takes 45% of the height (plus a 12px margin)
+  },
+
+  // Avatar behaviour
+  AVATAR: {
+    // Soft coloured light on SAKI's face: green = listening to you,
+    // blue = thinking, warm = speaking. Set to false to turn it off.
+    MOOD_LIGHT: true,
+    // 1 = default subtle glow; 0.5 = fainter; 2 = stronger.
+    MOOD_LIGHT_STRENGTH: 1,
+  },
+
   // Python backend (src/api_server.py)
   BACKEND: {
     WS_URL: 'ws://127.0.0.1:8000/ws',
