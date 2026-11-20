@@ -1,9 +1,6 @@
 """
 SAKI - Personal AI Companion
 Main Application Entry Point
-
-This is where SAKI comes to life!
-Run this file to start chatting with your AI companion.
 """
 
 from ai_handler import AIHandler
@@ -13,6 +10,17 @@ from memory_manager import MemoryManager
 import sys
 import signal
 import atexit
+import time
+
+# Try to import voice handler (optional)
+try:
+    from voice_handler import VoiceHandler
+    VOICE_AVAILABLE = True
+except ImportError:
+    VOICE_AVAILABLE = False
+
+# Cleanup flag to prevent double extraction
+cleaned_up = False
 
 def print_welcome():
     """Display SAKI's welcome message."""
@@ -27,324 +35,519 @@ def print_welcome():
     print("  • Type 'save' to save current conversation")
     print("  • Type 'list' to see saved conversations")
     print("  • Type 'load' to restore a saved conversation")
+    print("  • Type 'delete' to delete a saved conversation")
     print("  • Type 'memory' to manage long-term memory")
+    print("  • Type 'voice on/off' to toggle voice output")
+    print("  • Type 'voice stop' to stop current speech")
+    print("  • Type 'v' to use voice input (speak your message)")
+    print("  • Press Ctrl+E anytime to stop speech without exiting")
     print("\n" + "-"*50 + "\n")
 
 
 def main():
-    """
-    Main function that runs SAKI.
-    
-    This function:
-    1. Validates configuration
-    2. Creates an AI handler
-    3. Starts a conversation loop
-    4. Handles user input and AI responses
-    """
-    
-    # Global references for cleanup handlers
-    global conversation_history, memory_manager
-    
-    # Cleanup function for unexpected exits
-    def cleanup_on_exit():
-        """Run final extraction when window closes unexpectedly."""
-        if 'conversation_history' in globals() and conversation_history and len(conversation_history) >= 2:
-            try:
-                print("\n💭 Saving final memories before exit...")
-                last_user = conversation_history[-2]['content'] if len(conversation_history) >= 2 else ""
-                last_asst = conversation_history[-1]['content'] if len(conversation_history) >= 1 else ""
-                if last_user and last_asst and 'memory_manager' in globals():
-                    memory_manager.message_count = 999
-                    stored = memory_manager.extract_and_store(last_user, last_asst)
+    global conversation_history, memory_manager, cleaned_up
+
+    # Use a mutable container so nested functions can rebind these
+    state = {
+        'voice_enabled': False,
+        'conversation_history': [],
+    }
+
+    # ------------------------------------------------------------------ #
+    # Helpers
+    # ------------------------------------------------------------------ #
+
+    def handle_user_message(user_input, voice_handler, memory_manager,
+                            ai_handler):
+        """Process a chat message and return updated history."""
+        if voice_handler:
+            voice_handler.stop()
+
+        relevant_memories = memory_manager.get_relevant_memories(user_input)
+
+        ai_response = ai_handler.get_response(
+            user_message=user_input,
+            conversation_history=state['conversation_history'],
+            memories=relevant_memories
+        )
+
+        if ai_response is None:
+            print("⚠️  Sorry, I couldn't process that request. Please try again.\n")
+            return
+
+        print(f"🤖 SAKI: {ai_response}\n")
+
+        if state['voice_enabled'] and voice_handler:
+            voice_handler.speak(ai_response)
+
+        memory_manager.extract_and_store(user_input, ai_response)
+
+        state['conversation_history'].append({"role": "user",      "content": user_input})
+        state['conversation_history'].append({"role": "assistant", "content": ai_response})
+
+        if len(state['conversation_history']) > Config.MAX_HISTORY:
+            state['conversation_history'] = state['conversation_history'][-Config.MAX_HISTORY:]
+            if state['conversation_history'] and state['conversation_history'][0]['role'] != 'user':
+                state['conversation_history'] = state['conversation_history'][1:]
+
+    def process_command(cmd, voice_handler_ref):
+        """
+        Execute a single command string.
+        Returns:
+          'exit'      – caller should break the loop
+          'continue'  – caller should continue the loop
+          None        – not a command, should be treated as chat
+        """
+        c = cmd.lower().strip()
+
+        # --- exit ---
+        if c in ['exit', 'quit', 'bye']:
+            if voice_handler_ref:
+                voice_handler_ref.wait_until_done(timeout=10)
+            if not cleaned_up and state['conversation_history'] and len(state['conversation_history']) >= 2:
+                print("\n💭 Extracting final memories...")
+                lu = state['conversation_history'][-2]['content']
+                la = state['conversation_history'][-1]['content']
+                if lu and la:
+                    stored = memory_manager.extract_and_store(lu, la, force=True)
                     if stored > 0:
                         print(f"✅ Stored {stored} final memory/memories")
-            except:
-                pass  # Silent fail on cleanup
-    
-    # Register cleanup handlers
-    atexit.register(cleanup_on_exit)
-    signal.signal(signal.SIGINT, lambda sig, frame: (cleanup_on_exit(), sys.exit(0)))
-    
-    try:
-        # Step 1: Validate configuration (check API key exists)
-        print("🔧 Initializing SAKI...")
-        Config.validate()
-        
-        # Step 2: Create AI handler
-        ai_handler = AIHandler()
-        
-        # Step 2.5: Create conversation manager
-        convo_manager = ConversationManager()
-        
-        # Step 2.6: Create memory manager
-        memory_manager = MemoryManager()
-        
-        # Step 3: Show welcome message
-        print_welcome()
-        
-        # Step 4: Initialize conversation history
-        # This list will store the conversation so AI remembers context
-        conversation_history = []
-        
-        # Step 5: Start the conversation loop
-        while True:
-            # Get user input
-            user_input = input("You: ").strip()
-            
-            # Check for empty input
-            if not user_input:
-                continue
-            
-            # Check for exit commands
-            if user_input.lower() in ['exit', 'quit', 'bye']:
-                # Final memory extraction if conversation exists
-                if conversation_history and len(conversation_history) >= 2:
-                    print("\n💭 Extracting final memories...")
-                    # Force extraction of last exchange
-                    last_user = conversation_history[-2]['content'] if len(conversation_history) >= 2 else ""
-                    last_asst = conversation_history[-1]['content'] if len(conversation_history) >= 1 else ""
-                    if last_user and last_asst:
-                        memory_manager.message_count = 999  # Force extraction
-                        stored = memory_manager.extract_and_store(last_user, last_asst)
-                        if stored > 0:
-                            print(f"✅ Stored {stored} final memory/memories")
-                
-                # Auto-save if conversation exists
-                if conversation_history and len(conversation_history) > 0:
-                    save_choice = input("\n💾 Save this conversation? (y/n): ").strip().lower()
-                    if save_choice == 'y':
-                        title = input("Enter title (or press Enter for auto): ").strip()
-                        filepath = convo_manager.save_conversation(
-                            conversation_history,
-                            title if title else None
-                        )
-                        print(f"✅ Saved to: {filepath.name}")
-                
-                print("\n👋 SAKI: Goodbye! See you next time!\n")
-                break
-            
-            # Check for clear command
-            if user_input.lower() == 'clear':
-                conversation_history = []
-                print("\n🔄 Conversation cleared! Starting fresh.\n")
-                continue
-            
-            # Check for save command
-            if user_input.lower() == 'save':
-                if conversation_history:
-                    title = input("Enter a title (or press Enter for auto): ").strip()
-                    filepath = convo_manager.save_conversation(
-                        conversation_history, 
-                        title if title else None
-                    )
-                    print(f"\n💾 Conversation saved to: {filepath.name}\n")
-                else:
-                    print("\n⚠️  No conversation to save yet!\n")
-                continue
-            
-            # Check for list command
-            if user_input.lower() == 'list':
-                convos = convo_manager.list_conversations()
-                if convos:
-                    print("\n📚 Saved Conversations:")
-                    for i, c in enumerate(convos[:10], 1):
-                        print(f"  {i}. {c['title']} - {c['message_count']} messages")
-                    print()
-                else:
-                    print("\n📭 No saved conversations yet.\n")
-                continue
-            
-            # Check for load command
-            if user_input.lower().startswith('load'):
-                convos = convo_manager.list_conversations()
-                if not convos:
-                    print("\n📭 No saved conversations to load.\n")
-                    continue
-                
-                # Show list
+                globals()['cleaned_up'] = True
+            if state['conversation_history']:
+                save_choice = input("\n💾 Save this conversation? (y/n): ").strip().lower()
+                if save_choice == 'y':
+                    title = input("Enter title (or press Enter for auto): ").strip()
+                    fp = convo_manager.save_conversation(state['conversation_history'], title or None)
+                    print(f"✅ Saved to: {fp.name}")
+            print("\n👋 SAKI: Goodbye! See you next time!\n")
+            return 'exit'
+
+        # --- clear ---
+        if c == 'clear':
+            state['conversation_history'] = []
+            print("\n🔄 Conversation cleared! Starting fresh.\n")
+            return 'continue'
+
+        # --- save ---
+        if c == 'save':
+            if state['conversation_history']:
+                title = input("Enter a title (or press Enter for auto): ").strip()
+                fp = convo_manager.save_conversation(state['conversation_history'], title or None)
+                print(f"\n💾 Conversation saved to: {fp.name}\n")
+            else:
+                print("\n⚠️  No conversation to save yet!\n")
+            return 'continue'
+
+        # --- list ---
+        if c == 'list':
+            convos = convo_manager.list_conversations()
+            if convos:
                 print("\n📚 Saved Conversations:")
-                for i, c in enumerate(convos[:10], 1):
-                    print(f"  {i}. {c['title']} - {c['message_count']} messages")
-                
-                # Get choice
-                choice = input("\nEnter number to load (or 'cancel'): ").strip()
-                if choice.lower() == 'cancel':
-                    continue
-                
+                for i, cv in enumerate(convos[:10], 1):
+                    print(f"  {i}. {cv['title']} - {cv['message_count']} messages")
+                print()
+            else:
+                print("\n📭 No saved conversations yet.\n")
+            return 'continue'
+
+        # --- delete ---
+        if c in ['delete', 'delete conversation']:
+            convos = convo_manager.list_conversations()
+            if not convos:
+                print("\n📭 No saved conversations to delete.\n")
+                return 'continue'
+            print("\n📚 Saved Conversations:")
+            for i, cv in enumerate(convos[:10], 1):
+                print(f"  {i}. {cv['title']} - {cv['message_count']} messages")
+            choice = input("\nEnter number to delete (or 'cancel'): ").strip()
+            if choice.lower() != 'cancel':
                 try:
                     idx = int(choice) - 1
                     if 0 <= idx < len(convos):
-                        filename = convos[idx]['filename']
-                        conversation_history = convo_manager.load_conversation(filename)
-                        print(f"\n✅ Loaded: {convos[idx]['title']}")
-                        print(f"📝 {len(conversation_history)} messages restored\n")
+                        cv = convos[idx]
+                        confirm = input(f"\n⚠️  Delete '{cv['title']}'? (yes/no): ").strip().lower()
+                        if confirm == 'yes':
+                            if convo_manager.delete_conversation(cv['filename']):
+                                print(f"\n✅ Deleted: {cv['title']}\n")
+                            else:
+                                print("\n❌ Failed to delete conversation\n")
+                        else:
+                            print("\n❌ Cancelled\n")
                     else:
                         print("\n❌ Invalid number\n")
                 except ValueError:
                     print("\n❌ Please enter a number\n")
-                continue
-            
-            # Memory commands
-            if user_input.lower() == 'memory':
-                print("\n🧠 Memory Commands:")
-                print("  • memory list - Show all stored memories")
-                print("  • memory search - Search memories by keyword")
-                print("  • memory stats - Show memory statistics")
-                print("  • memory extract - Force extract from last message")
-                print("  • memory dedupe - Remove duplicate memories")
-                print("  • memory clear - Clear all memories (with confirmation)\n")
-                continue
-            
-            if user_input.lower() == 'memory list':
-                memories = memory_manager.list_all_memories()
-                if memories:
-                    print(f"\n🧠 Stored Memories ({len(memories)} total):\n")
-                    for i, mem in enumerate(memories, 1):
+            return 'continue'
+
+        # --- load ---
+        if c == 'load':
+            convos = convo_manager.list_conversations()
+            if not convos:
+                print("\n📭 No saved conversations to load.\n")
+                return 'continue'
+            print("\n📚 Saved Conversations:")
+            for i, cv in enumerate(convos[:10], 1):
+                print(f"  {i}. {cv['title']} - {cv['message_count']} messages")
+            choice = input("\nEnter number to load (or 'cancel'): ").strip()
+            if choice.lower() != 'cancel':
+                try:
+                    idx = int(choice) - 1
+                    if 0 <= idx < len(convos):
+                        cv = convos[idx]
+                        state['conversation_history'] = convo_manager.load_conversation(cv['filename'])
+                        print(f"\n✅ Loaded: {cv['title']}")
+                        print(f"📝 {len(state['conversation_history'])} messages restored\n")
+                    else:
+                        print("\n❌ Invalid number\n")
+                except ValueError:
+                    print("\n❌ Please enter a number\n")
+            return 'continue'
+
+        # --- voice status ---
+        if c == 'voice':
+            if not voice_handler_ref:
+                print("\n⚠️  Voice not configured. Add FISH_API_KEY to your .env file.\n")
+            else:
+                status = "ON" if state['voice_enabled'] else "OFF"
+                print(f"\n🎙️  Voice output is currently: {status}")
+                print("   Use 'voice on' or 'voice off' to toggle")
+                print("   Use 'voice stop' to stop current speech\n")
+            return 'continue'
+
+        # --- voice on ---
+        if c == 'voice on':
+            if not voice_handler_ref:
+                print("\n⚠️  Voice not configured. Add FISH_API_KEY to your .env file.\n")
+            else:
+                state['voice_enabled'] = True
+                print("\n🎙️  Voice output enabled\n")
+            return 'continue'
+
+        # --- voice off ---
+        if c == 'voice off':
+            if not voice_handler_ref:
+                print("\n⚠️  Voice not configured. Add FISH_API_KEY to your .env file.\n")
+            else:
+                state['voice_enabled'] = False
+                print("\n🔇 Voice output disabled\n")
+            return 'continue'
+
+        # --- voice stop ---
+        if c == 'voice stop':
+            if not voice_handler_ref:
+                print("\n⚠️  Voice not configured. Add FISH_API_KEY to your .env file.\n")
+            else:
+                voice_handler_ref.stop()
+                print("\n🔇 Speech stopped\n")
+            return 'continue'
+
+        # --- memory help ---
+        if c == 'memory':
+            print("\n🧠 Memory Commands:")
+            print("  • memory list    - Show all stored memories")
+            print("  • memory search  - Search memories by keyword")
+            print("  • memory stats   - Show memory statistics")
+            print("  • memory extract - Force extract from last message")
+            print("  • memory dedupe  - Remove duplicate memories")
+            print("  • memory delete  - Delete a specific memory")
+            print("  • memory clear   - Clear all memories\n")
+            return 'continue'
+
+        # --- memory list ---
+        if c == 'memory list':
+            memories = memory_manager.list_all_memories()
+            if memories:
+                print(f"\n🧠 Stored Memories ({len(memories)} total):\n")
+                for i, mem in enumerate(memories, 1):
+                    print(f"{i}. [{mem['category']}] {mem['content']}")
+                    print(f"   Created: {mem['created_at'][:10]} | Confidence: {mem['confidence']}")
+                    if i < len(memories):
+                        print()
+            else:
+                print("\n📭 No memories stored yet.\n")
+            return 'continue'
+
+        # --- memory search ---
+        if c == 'memory search':
+            query = input("Search query: ").strip()
+            if query:
+                results = memory_manager.search_memories(query)
+                if results:
+                    print(f"\n🔍 Found {len(results)} matches:\n")
+                    for i, mem in enumerate(results, 1):
                         print(f"{i}. [{mem['category']}] {mem['content']}")
-                        print(f"   Created: {mem['created_at'][:10]} | Confidence: {mem['confidence']}")
-                        if i < len(memories):
-                            print()
+                        print(f"   ID: {mem['id'][:8]}... | Confidence: {mem['confidence']}")
+                        print()
                 else:
-                    print("\n📭 No memories stored yet.\n")
-                continue
-            
-            if user_input.lower() == 'memory search':
-                query = input("Search query: ").strip()
-                if query:
-                    results = memory_manager.search_memories(query)
-                    if results:
-                        print(f"\n🔍 Found {len(results)} matches:\n")
-                        for i, mem in enumerate(results, 1):
-                            print(f"{i}. [{mem['category']}] {mem['content']}")
-                            print(f"   ID: {mem['id'][:8]}... | Confidence: {mem['confidence']}")
-                            print()
+                    print("\n❌ No matches found.\n")
+            return 'continue'
+
+        # --- memory stats ---
+        if c == 'memory stats':
+            stats = memory_manager.get_statistics()
+            print(f"\n📊 Memory Statistics:")
+            print(f"   Total memories: {stats['total_memories']}")
+            print(f"\n   By category:")
+            for cat, count in stats['by_category'].items():
+                if count > 0:
+                    print(f"     - {cat}: {count}")
+            print()
+            return 'continue'
+
+        # --- memory extract ---
+        if c == 'memory extract':
+            if len(state['conversation_history']) >= 2:
+                lu = state['conversation_history'][-2]['content']
+                la = state['conversation_history'][-1]['content']
+                print("\n💭 Extracting memories from last exchange...")
+                stored = memory_manager.extract_and_store(lu, la, force=True)
+                print(f"✅ Stored {stored} memory/memories\n" if stored > 0 else "ℹ️  No new memories extracted\n")
+            else:
+                print("\n⚠️  No conversation to extract from yet.\n")
+            return 'continue'
+
+        # --- memory dedupe ---
+        if c == 'memory dedupe':
+            memories = memory_manager.list_all_memories()
+            seen, duplicates = {}, []
+            for mem in memories:
+                norm = mem['content'].lower().strip()
+                words = set(norm.split())
+                is_dup = False
+                for s_norm in seen:
+                    s_words = set(s_norm.split())
+                    if len(words & s_words) / max(len(words), len(s_words)) > 0.8:
+                        duplicates.append(mem['id'])
+                        is_dup = True
+                        break
+                if not is_dup:
+                    seen[norm] = mem['id']
+            if duplicates:
+                for dup_id in duplicates:
+                    memory_manager.delete_memory(dup_id)
+                print(f"\n✅ Removed {len(duplicates)} duplicate(s)\n")
+            else:
+                print("\n✅ No duplicates found.\n")
+            return 'continue'
+
+        # --- memory delete ---
+        if c == 'memory delete':
+            memories = memory_manager.list_all_memories()
+            if not memories:
+                print("\n📭 No memories to delete.\n")
+                return 'continue'
+            print(f"\n🧠 Stored Memories ({len(memories)} total):\n")
+            for i, mem in enumerate(memories, 1):
+                print(f"{i}. [{mem['category']}] {mem['content'][:60]}...")
+            choice = input("\nEnter number to delete (or 'cancel'): ").strip()
+            if choice.lower() != 'cancel':
+                try:
+                    idx = int(choice) - 1
+                    if 0 <= idx < len(memories):
+                        mem = memories[idx]
+                        confirm = input(f"\n⚠️  Delete: {mem['content'][:60]}...? (y/n): ").strip().lower()
+                        if confirm == 'y':
+                            if memory_manager.delete_memory(mem['id']):
+                                print("\n✅ Memory deleted.\n")
+                            else:
+                                print("\n❌ Failed to delete memory.\n")
+                        else:
+                            print("\n❌ Cancelled.\n")
                     else:
-                        print("\n❌ No matches found.\n")
-                continue
-            
-            if user_input.lower() == 'memory stats':
-                stats = memory_manager.get_statistics()
-                print(f"\n📊 Memory Statistics:")
-                print(f"   Total memories: {stats['total_memories']}")
-                print(f"\n   By category:")
-                for cat, count in stats['by_category'].items():
-                    if count > 0:
-                        print(f"     - {cat}: {count}")
-                print()
-                continue
-            
-            if user_input.lower() == 'memory clear':
-                confirm = input("\n⚠️  Clear ALL memories? This cannot be undone! (type 'YES' to confirm): ").strip()
-                if confirm == 'YES':
-                    if memory_manager.clear_all_memories():
-                        print("\n✅ All memories cleared.\n")
-                    else:
-                        print("\n❌ Failed to clear memories.\n")
+                        print("\n❌ Invalid number\n")
+                except ValueError:
+                    print("\n❌ Please enter a number\n")
+            return 'continue'
+
+        # --- memory clear ---
+        if c == 'memory clear':
+            confirm = input("\n⚠️  Clear ALL memories? This cannot be undone! (type 'YES' to confirm): ").strip()
+            if confirm == 'YES':
+                if memory_manager.clear_all_memories():
+                    print("\n✅ All memories cleared.\n")
                 else:
-                    print("\n❌ Cancelled.\n")
-                continue
-            
-            if user_input.lower() == 'memory extract':
-                # Manual extraction from last exchange
-                if len(conversation_history) >= 2:
-                    last_user = conversation_history[-2]['content']
-                    last_asst = conversation_history[-1]['content']
-                    print("\n💭 Extracting memories from last exchange...")
-                    # Force extraction
-                    old_count = memory_manager.message_count
-                    memory_manager.message_count = 999  # Force extraction
-                    stored = memory_manager.extract_and_store(last_user, last_asst)
-                    memory_manager.message_count = old_count  # Restore
+                    print("\n❌ Failed to clear memories.\n")
+            else:
+                print("\n❌ Cancelled.\n")
+            return 'continue'
+
+        # Not a command
+        return None
+
+    # ------------------------------------------------------------------ #
+    # Cleanup & signal handlers
+    # ------------------------------------------------------------------ #
+
+    def cleanup_on_exit():
+        global cleaned_up
+        if cleaned_up:
+            return
+        cleaned_up = True
+        ch = state.get('conversation_history', [])
+        if ch and len(ch) >= 2:
+            try:
+                print("\n💭 Saving final memories before exit...")
+                lu = ch[-2]['content']
+                la = ch[-1]['content']
+                if lu and la and 'memory_manager' in dir():
+                    stored = memory_manager.extract_and_store(lu, la, force=True)
                     if stored > 0:
-                        print(f"✅ Stored {stored} memory/memories\n")
-                    else:
-                        print("ℹ️  No new memories extracted\n")
-                else:
-                    print("\n⚠️  No conversation to extract from yet.\n")
+                        print(f"✅ Stored {stored} final memory/memories")
+            except Exception:
+                pass
+
+    atexit.register(cleanup_on_exit)
+
+    # Restore default Ctrl+C behaviour (clean exit, no weird interactions with input())
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+    # Ctrl+E global hotkey — stops speech, never interrupts the input prompt
+    _vh_ref = [None]
+    try:
+        import keyboard
+        def _on_ctrl_e():
+            vh = _vh_ref[0]
+            if vh:
+                vh.stop()
+                # Print on a new line, then reprint the "You: " prompt
+                print("\n🔇 Speech stopped.", flush=True)
+                print("You: ", end='', flush=True)
+        keyboard.add_hotkey('ctrl+e', _on_ctrl_e)
+        _keyboard_available = True
+    except Exception:
+        _keyboard_available = False
+
+    # ------------------------------------------------------------------ #
+    # Initialise
+    # ------------------------------------------------------------------ #
+
+    try:
+        print("🔧 Initializing SAKI...")
+        Config.validate()
+
+        ai_handler    = AIHandler()
+        convo_manager = ConversationManager()
+        memory_manager = MemoryManager()
+
+        voice_handler  = None
+        state['voice_enabled'] = False
+
+        if Config.FISH_API_KEY:
+            try:
+                from voice_handler import VoiceHandler
+                voice_handler = VoiceHandler()
+                state['voice_enabled'] = Config.VOICE_ENABLED_DEFAULT
+                _vh_ref[0] = voice_handler
+            except Exception as e:
+                print(f"⚠️  Voice initialization failed: {str(e)[:60]}")
+                print("   Continuing with text-only mode")
+
+        print_welcome()
+        state['conversation_history'] = []
+
+        # ------------------------------------------------------------------ #
+        # Main loop
+        # ------------------------------------------------------------------ #
+        while True:
+            try:
+                user_input = input("You: ").strip()
+            except EOFError:
+                user_input = "exit"
+            except KeyboardInterrupt:
+                # Ctrl+C → clean exit
+                print()
+                user_input = "exit"
+
+            if not user_input:
                 continue
-            
-            if user_input.lower() == 'memory dedupe':
-                # Remove duplicate memories
-                memories = memory_manager.list_all_memories()
-                seen = {}
-                duplicates = []
-                
-                for mem in memories:
-                    content_norm = mem['content'].lower().strip()
-                    words = set(content_norm.split())
-                    
-                    # Check for similar memories
-                    is_dup = False
-                    for seen_content, seen_id in seen.items():
-                        seen_words = set(seen_content.split())
-                        overlap = words & seen_words
-                        similarity = len(overlap) / max(len(words), len(seen_words))
-                        
-                        if similarity > 0.8:
-                            duplicates.append(mem['id'])
-                            is_dup = True
+
+            # ---- voice mode (hold-V push-to-talk) ----------------------
+            if user_input.lower() in ['v', 'speak']:
+                if not voice_handler:
+                    print("\n⚠️  Voice not configured.\n")
+                    continue
+
+                try:
+                    import keyboard
+                    import msvcrt
+                except ImportError as e:
+                    print(f"\n⚠️  Missing: {e}\n")
+                    continue
+
+                print("\n🎙️  Voice mode ON  —  hold V to speak, Enter to exit\n")
+
+                # Drain buffered keypresses (the Enter from typing 'v')
+                while msvcrt.kbhit():
+                    msvcrt.getwch()
+                # Wait for V and Enter to physically release
+                time.sleep(0.15)
+                while keyboard.is_pressed('v') or keyboard.is_pressed('enter'):
+                    time.sleep(0.02)
+
+                voice_mode_exit = False
+                while not voice_mode_exit:
+                    print("  [ hold V ] to speak   [ Enter ] to exit voice mode", end='\r', flush=True)
+
+                    # Block reading raw keys — no echo to terminal
+                    while True:
+                        ch = msvcrt.getwch()
+
+                        # Enter → exit voice mode
+                        if ch in ('\r', '\n'):
+                            print(' ' * 55, end='\r', flush=True)
+                            print("🎙️  Voice mode OFF\n", flush=True)
+                            voice_mode_exit = True
                             break
-                    
-                    if not is_dup:
-                        seen[content_norm] = mem['id']
-                
-                if duplicates:
-                    print(f"\n🔍 Found {len(duplicates)} duplicate(s)")
-                    for dup_id in duplicates:
-                        memory_manager.delete_memory(dup_id)
-                    print(f"✅ Removed {len(duplicates)} duplicate(s)\n")
-                else:
-                    print("\n✅ No duplicates found.\n")
+
+                        # V keydown → record
+                        if ch in ('v', 'V'):
+                            print(' ' * 55, end='\r', flush=True)
+                            transcript = voice_handler.push_to_talk()
+                            if transcript:
+                                print(f"🎤 You said: {transcript}\n", flush=True)
+                                result = process_command(transcript, voice_handler)
+                                if result == 'exit':
+                                    voice_mode_exit = True
+                                    user_input = 'exit'
+                                    break
+                                elif result != 'continue':
+                                    handle_user_message(transcript, voice_handler,
+                                                        memory_manager, ai_handler)
+                            # Drain key-repeat v's
+                            time.sleep(0.1)
+                            while msvcrt.kbhit():
+                                msvcrt.getwch()
+                            break  # back to outer while → show prompt again
+
+                # If exit was triggered from inside voice mode
+                if user_input.lower() == 'exit':
+                    result = process_command('exit', voice_handler)
+                    if result == 'exit':
+                        break
                 continue
-            
-            # Get AI response
-            print()  # Blank line for spacing
-            
-            # Retrieve relevant memories
-            relevant_memories = memory_manager.get_relevant_memories(user_input)
-            
-            # Get AI response with memory context
-            ai_response = ai_handler.get_response(
-                user_message=user_input,
-                conversation_history=conversation_history,
-                memories=relevant_memories
-            )
-            
-            # Display AI response
-            print(f"🤖 SAKI: {ai_response}\n")
-            
-            # Extract and store new memories
-            memory_manager.extract_and_store(user_input, ai_response)
-            
-            # Add to conversation history for context
-            conversation_history.append({
-                "role": "user",
-                "content": user_input
-            })
-            conversation_history.append({
-                "role": "assistant", 
-                "content": ai_response
-            })
-            
-            # Limit history size to prevent token overflow
-            # Keep only the last MAX_HISTORY messages
-            if len(conversation_history) > Config.MAX_HISTORY * 2:
-                # Remove oldest messages (keep system + recent messages)
-                conversation_history = conversation_history[-(Config.MAX_HISTORY * 2):]
-    
+
+            # ---- typed input: try command first, then chat ------------------
+            result = process_command(user_input, voice_handler)
+
+            if result == 'exit':
+                break
+            elif result == 'continue':
+                continue
+            else:
+                # Regular chat message
+                print()
+                handle_user_message(
+                    user_input, voice_handler,
+                    memory_manager, ai_handler
+                )
+
     except KeyboardInterrupt:
-        # Handle Ctrl+C gracefully
-        print("\n\n⚠️  Interrupted by user. Shutting down SAKI...")
-        print("👋 Goodbye!\n")
-        sys.exit(0)
-    
+        print("\n\n👋 SAKI: Goodbye!\n")
     except Exception as e:
-        # Handle unexpected errors
         print(f"\n❌ An unexpected error occurred: {str(e)}")
         print("Please check your configuration and try again.\n")
         sys.exit(1)
 
 
-# This runs when you execute: python main.py
 if __name__ == "__main__":
     main()

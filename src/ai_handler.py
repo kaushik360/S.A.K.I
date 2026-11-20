@@ -44,7 +44,7 @@ class AIHandler:
             memories (list): Relevant long-term memories (optional)
         
         Returns:
-            str: The AI's response
+            str: The AI's response, or None on error
         """
         
         # Build system prompt with optional memory context
@@ -84,7 +84,7 @@ class AIHandler:
                 model=self.model,
                 messages=messages,
                 temperature=0.7,  # Controls creativity (0=robotic, 2=very creative)
-                max_tokens=1000,  # Maximum length of response
+                max_tokens=Config.CHAT_MAX_TOKENS,  # Maximum length of response
             )
             
             # Extract the AI's response text
@@ -93,20 +93,21 @@ class AIHandler:
             return ai_message
             
         except Exception as e:
-            # If something goes wrong, return a helpful error message
-            return f"❌ Error communicating with AI: {str(e)}"
+            # If something goes wrong, print error and return None
+            print(f"❌ Error communicating with AI: {str(e)}")
+            return None
     
     def test_connection(self):
         """
         Test if the AI connection works.
         Useful for debugging!
         """
-        try:
-            test_response = self.get_response("Hello! Please respond with just 'Connection successful!'")
+        test_response = self.get_response("Hello! Please respond with just 'Connection successful!'")
+        if test_response is not None:
             print(f"✅ Test successful! AI responded: {test_response}")
             return True
-        except Exception as e:
-            print(f"❌ Test failed: {str(e)}")
+        else:
+            print("❌ Test failed: No response from AI")
             return False
 
 

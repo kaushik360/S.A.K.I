@@ -3,17 +3,51 @@ Conversation Manager - Handles saving and loading conversations
 """
 
 import json
-import os
+import re
 from datetime import datetime
 from pathlib import Path
 
 class ConversationManager:
     """Manages conversation persistence (saving/loading)."""
     
-    def __init__(self, data_dir="data/conversations"):
-        """Initialize with the directory where conversations are stored."""
+    def __init__(self, data_dir=None):
+        """
+        Initialize with the directory where conversations are stored.
+
+        If no directory is given, use <project root>/data/conversations,
+        independent of the folder SAKI is launched from.
+        """
+        if data_dir is None:
+            data_dir = Path(__file__).resolve().parent.parent / "data" / "conversations"
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+    
+    def _sanitize_title(self, title: str) -> str:
+        """
+        Sanitize title for safe filename usage.
+        Keep letters, digits, spaces, hyphens, underscores.
+        Replace spaces with underscores, limit to 50 chars.
+        """
+        if not title:
+            return "conversation"
+        
+        # Keep only safe characters: letters, digits, spaces, hyphens, underscores
+        sanitized = re.sub(r'[^\w\s\-]', '', title)
+        
+        # Replace spaces with underscores
+        sanitized = sanitized.replace(' ', '_')
+        
+        # Remove multiple underscores
+        sanitized = re.sub(r'_+', '_', sanitized)
+        
+        # Limit length to 50 chars
+        sanitized = sanitized[:50]
+        
+        # Strip leading/trailing underscores
+        sanitized = sanitized.strip('_')
+        
+        # Fallback if empty after sanitization
+        return sanitized if sanitized else "conversation"
     
     def save_conversation(self, conversation_history, title=None):
         """
@@ -28,15 +62,22 @@ class ConversationManager:
         """
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         
-        if not title:
-            title = f"conversation_{timestamp}"
+        # Original title for JSON storage
+        original_title = title if title else "auto"
         
-        filename = f"{timestamp}_{title}.json"
+        # Sanitize title for filename
+        if title:
+            safe_title = self._sanitize_title(title)
+            filename = f"{timestamp}_{safe_title}.json"
+        else:
+            # Avoid redundant timestamp in filename for auto titles
+            filename = f"{timestamp}_auto.json"
+        
         filepath = self.data_dir / filename
         
         data = {
             "timestamp": timestamp,
-            "title": title,
+            "title": original_title,  # Keep original title in JSON
             "messages": conversation_history,
             "message_count": len(conversation_history)
         }
@@ -56,19 +97,24 @@ class ConversationManager:
         return data['messages']
     
     def list_conversations(self):
-        """List all saved conversations."""
+        """List all saved conversations, skipping corrupted files."""
         files = sorted(self.data_dir.glob("*.json"), reverse=True)
         
         conversations = []
         for filepath in files:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                conversations.append({
-                    "filename": filepath.name,
-                    "title": data.get("title", "Untitled"),
-                    "timestamp": data.get("timestamp", "Unknown"),
-                    "message_count": data.get("message_count", 0)
-                })
+            try:
+                with open(filepath, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    conversations.append({
+                        "filename": filepath.name,
+                        "title": data.get("title", "Untitled"),
+                        "timestamp": data.get("timestamp", "Unknown"),
+                        "message_count": data.get("message_count", 0)
+                    })
+            except json.JSONDecodeError:
+                print(f"⚠️  Skipping corrupted file: {filepath.name}")
+            except Exception as e:
+                print(f"⚠️  Error reading {filepath.name}: {e}")
         
         return conversations
     

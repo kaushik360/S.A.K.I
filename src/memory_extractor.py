@@ -28,10 +28,10 @@ class MemoryExtractor:
     
     # Patterns to exclude (sensitive information)
     SENSITIVE_PATTERNS = [
-        r'\bpassword\b',
-        r'api[_\s]?key',
-        r'\bsecret[_\s]?(key|token|password|code)\b',  # More specific
-        r'\btoken\b',
+        r'\bpassword\s*[:=]',  # password: or password=
+        r'api[_\s]?key\s*[:=]',  # api_key: or apikey=
+        r'\bsecret[_\s]?(key|token|password)\s*[:=]',  # secret_key: etc (removed "code")
+        r'\btoken\s*[:=]',  # token:
         r'credit[_\s]?card',
         r'\d{16}',  # Credit card numbers
         r'\bssn\b',
@@ -112,25 +112,45 @@ Extract memories:"""
         
         try:
             # Call Groq API for extraction
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": "You are a memory extraction assistant."},
-                    {"role": "user", "content": prompt}
-                ],
-                temperature=0.3,  # Lower temperature for more consistent extraction
-                max_tokens=500
-            )
+            # Try with reasoning_effort parameter (for reasoning models)
+            try:
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": "You are a memory extraction assistant."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    temperature=0.3,  # Lower temperature for more consistent extraction
+                    max_tokens=Config.EXTRACTION_MAX_TOKENS,
+                    reasoning_effort="low"  # For reasoning models, minimize reasoning tokens
+                )
+            except TypeError:
+                # Fallback: SDK doesn't support reasoning_effort, use extra_body instead
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": "You are a memory extraction assistant."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    temperature=0.3,
+                    max_tokens=Config.EXTRACTION_MAX_TOKENS,
+                    extra_body={"reasoning_effort": "low"}
+                )
             
-            result = response.choices[0].message.content.strip()
+            # Handle None response safely
+            result = (response.choices[0].message.content or "").strip()
             
-            # Handle "NONE" response
-            if result.upper() == "NONE" or "NONE" in result.upper():
+            # Handle "NONE" response (strict check)
+            if result.strip().upper() == "NONE":
                 return []
             
             # Parse JSON response
             try:
-                # Extract JSON from response (may have markdown formatting)
+                # Strip markdown code fences if present
+                result = re.sub(r'^```(?:json)?\s*', '', result)
+                result = re.sub(r'\s*```$', '', result)
+                
+                # Extract JSON from response (may have other formatting)
                 json_match = re.search(r'\{.*\}', result, re.DOTALL)
                 if json_match:
                     result = json_match.group(0)

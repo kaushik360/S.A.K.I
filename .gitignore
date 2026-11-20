@@ -1,26 +1,27 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-ENV/
-
-# Environment variables (IMPORTANT - protects your API keys!)
+# Environment variables
 .env
+
+# Data directories
+data/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual environment
+venv/
+env/
+ENV/
 
 # IDE
 .vscode/
 .idea/
 *.swp
 *.swo
-
-# Operating System
-.DS_Store
-Thumbs.db
-
-# Project specific
-data/conversations/*.json
-*.log
+*~
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/model-report.json

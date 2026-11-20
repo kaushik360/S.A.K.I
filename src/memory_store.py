@@ -5,6 +5,7 @@ Provides low-level storage interface using JSON
 
 import json
 import uuid
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Optional
@@ -27,8 +28,16 @@ class MemoryStore:
         'learning'
     ]
     
-    def __init__(self, data_dir="data/memory"):
-        """Initialize memory store with specified directory."""
+    def __init__(self, data_dir=None):
+        """
+        Initialize memory store with specified directory.
+
+        If no directory is given, use <project root>/data/memory.
+        The path is built from this file's location, so it is the same
+        no matter which folder SAKI is launched from.
+        """
+        if data_dir is None:
+            data_dir = Path(__file__).resolve().parent.parent / "data" / "memory"
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         
@@ -63,7 +72,7 @@ class MemoryStore:
                 try:
                     with open(self.backup_file, 'r', encoding='utf-8') as f:
                         return json.load(f)
-                except:
+                except Exception:
                     print("❌ Backup also corrupted, starting fresh")
             
             return []
@@ -73,18 +82,29 @@ class MemoryStore:
             return []
     
     def _save_memories(self) -> bool:
-        """Save memories to JSON file with backup."""
+        """Save memories to JSON file with atomic write and backup."""
         try:
-            # Create backup of existing file
-            if self.memories_file.exists():
-                with open(self.memories_file, 'r', encoding='utf-8') as f:
-                    backup_data = f.read()
-                with open(self.backup_file, 'w', encoding='utf-8') as f:
-                    f.write(backup_data)
-            
-            # Write new data
-            with open(self.memories_file, 'w', encoding='utf-8') as f:
+            # Write to temp file first (atomic write)
+            temp_file = self.data_dir / "memories.json.tmp"
+            with open(temp_file, 'w', encoding='utf-8') as f:
                 json.dump(self.memories, f, indent=2, ensure_ascii=False)
+            
+            # If current file exists and is valid, copy to backup
+            if self.memories_file.exists():
+                try:
+                    # Validate current file before backing up
+                    with open(self.memories_file, 'r', encoding='utf-8') as f:
+                        json.load(f)  # Validate it's valid JSON
+                    # Copy to backup
+                    with open(self.memories_file, 'r', encoding='utf-8') as f:
+                        backup_data = f.read()
+                    with open(self.backup_file, 'w', encoding='utf-8') as f:
+                        f.write(backup_data)
+                except Exception:
+                    pass  # Skip backup if current file is invalid
+            
+            # Atomically replace the current file
+            temp_file.replace(self.memories_file)
             
             return True
             
@@ -186,7 +206,7 @@ class MemoryStore:
     
     def search_memories(self, query: str, limit: int = 5) -> List[Dict]:
         """
-        Search memories by keyword matching.
+        Search memories by keyword matching with improved relevance.
         
         Args:
             query: Search query string
@@ -195,8 +215,13 @@ class MemoryStore:
         Returns:
             List of matching memories, sorted by relevance
         """
-        query_lower = query.lower()
-        query_words = set(query_lower.split())
+        # Simple stopwords to filter out
+        stopwords = {'the', 'a', 'an', 'is', 'are', 'to', 'for', 'of', 'i', 'me', 
+                     'my', 'you', 'and', 'in', 'on', 'it', 'what', 'how', 'can', 'do'}
+        
+        # Extract words from query (alphanumeric only)
+        query_words = set(re.findall(r'\w+', query.lower()))
+        query_words_filtered = query_words - stopwords
         
         results = []
         
@@ -204,12 +229,20 @@ class MemoryStore:
             content_lower = memory['content'].lower()
             
             # Exact match scores highest
-            if query_lower in content_lower:
+            if query.lower() in content_lower:
                 score = 100
             else:
-                # Word overlap scoring
-                content_words = set(content_lower.split())
-                overlap = query_words & content_words
+                # Extract words from memory content
+                content_words = set(re.findall(r'\w+', content_lower))
+                content_words_filtered = content_words - stopwords
+                
+                # Calculate overlap
+                overlap = query_words_filtered & content_words_filtered
+                
+                # Require at least one non-stopword match
+                if not overlap:
+                    continue
+                
                 score = len(overlap) * 10
             
             if score > 0:
@@ -255,6 +288,9 @@ class MemoryStore:
                 if confidence is not None:
                     if confidence in ['low', 'medium', 'high']:
                         memory['confidence'] = confidence
+                    else:
+                        print(f"⚠️  Invalid confidence: {confidence}")
+                        return False
                 
                 if metadata is not None:
                     memory['metadata'].update(metadata)

@@ -1,0 +1,109 @@
+import { useEffect, useRef, Suspense } from 'react'
+import { useGLTF } from '@react-three/drei'
+import { useThree } from '@react-three/fiber'
+import * as THREE from 'three'
+import { CONFIG } from '../config'
+
+function ModelContent() {
+  const { camera } = useThree()
+  const modelRef = useRef<THREE.Group>(null)
+  
+  // Load the GLB model - useGLTF suspends until loaded
+  const gltf = useGLTF(CONFIG.MODEL_PATH, true)
+
+  useEffect(() => {
+    if (!gltf || !modelRef.current) return
+
+    const model = modelRef.current
+
+    // Step 1: Center model at origin first
+    const tempBox = new THREE.Box3().setFromObject(model)
+    const tempCenter = tempBox.getCenter(new THREE.Vector3())
+    model.position.set(-tempCenter.x, -tempCenter.y, -tempCenter.z)
+    
+    // Step 2: Update world matrix and recalculate bounding box
+    model.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(model)
+    const size = box.getSize(new THREE.Vector3())
+    
+    // Step 3: Move model up so feet (box.min.y) are at Y=0
+    const minY = box.min.y
+    model.position.y = model.position.y - minY
+    
+    // Step 4: Verify final position
+    model.updateMatrixWorld(true)
+    const finalBox = new THREE.Box3().setFromObject(model)
+    
+    console.log('Model positioning (FINAL):', {
+      minY: finalBox.min.y,
+      maxY: finalBox.max.y,
+      modelPositionY: model.position.y,
+      feetWorldY: finalBox.min.y,
+      shouldBeZero: finalBox.min.y < 0.01
+    })
+
+    // Calculate what portion to show based on BOTTOM_CROP
+    const cropHeight = size.y * CONFIG.FRAMING.BOTTOM_CROP
+    const visibleHeight = size.y - cropHeight
+    const visibleCenterY = (size.y - cropHeight) / 2
+
+    // Calculate camera distance to frame the visible portion
+    const maxDim = Math.max(size.x, visibleHeight)
+    const fov = CONFIG.CAMERA.FOV * (Math.PI / 180)
+    const cameraDistance = (maxDim / 2 / Math.tan(fov / 2)) * CONFIG.FRAMING.PADDING
+
+    camera.position.set(0, visibleCenterY, cameraDistance)
+    camera.lookAt(0, visibleCenterY, 0)
+    camera.updateProjectionMatrix()
+
+    // Fix materials and textures
+    model.traverse((node) => {
+      if ((node as THREE.Mesh).isMesh) {
+        const mesh = node as THREE.Mesh
+        
+        // Check for missing textures
+        if (mesh.material) {
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+          materials.forEach((mat) => {
+            if ((mat as THREE.MeshStandardMaterial).map) {
+              const map = (mat as THREE.MeshStandardMaterial).map
+              if (map && map.image === undefined) {
+                console.warn(`Mesh "${mesh.name}" has material with missing texture`)
+              }
+              // Ensure correct color space for textures
+              if (map) {
+                map.colorSpace = THREE.SRGBColorSpace
+              }
+            }
+            
+            // Enable double-sided rendering for hair/clothes if needed
+            if (mesh.name.toLowerCase().includes('hair') || 
+                mesh.name.toLowerCase().includes('cloth')) {
+              mat.side = THREE.DoubleSide
+            }
+            
+            // Check for transparent/black materials
+            if ((mat as THREE.MeshStandardMaterial).opacity === 0) {
+              console.warn(`Mesh "${mesh.name}" has fully transparent material`)
+            }
+          })
+        }
+      }
+    })
+  }, [gltf, camera])
+
+  return <primitive ref={modelRef} object={gltf.scene} />
+}
+
+function SakiModel() {
+  return (
+    <Suspense fallback={null}>
+      <ModelContent />
+    </Suspense>
+  )
+}
+
+// Preload the model
+useGLTF.preload(CONFIG.MODEL_PATH)
+
+export default SakiModel

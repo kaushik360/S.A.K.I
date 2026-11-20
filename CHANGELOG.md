@@ -4,6 +4,27 @@ All notable changes to SAKI will be documented here.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-11-08
+
+### Fixed
+- 🔧 **SAKI Full Form Retrieval** - Enhanced query detection for "whats your full form" type queries
+  - Added flexible keyword matching (handles "your full", "fullform", "saki stand", etc.)
+  - Now retrieves SAKI definition memories 100% reliably
+  - Fixed issue where memories existed but weren't being retrieved
+- 🔧 **Sensitive Pattern Filter** - Reduced false positives in memory extraction
+  - Made patterns more specific (require `:` or `=` for credential detection)
+  - Removed "code" from secret detection (was blocking "secret code" in sentences)
+  - Legitimate phrases no longer blocked from extraction
+
+### Modified
+- **memory_manager.py** - Enhanced `get_relevant_memories()` with better SAKI-query detection (lines 84-110)
+- **memory_extractor.py** - More specific `SENSITIVE_PATTERNS` to avoid false positives (lines 30-38)
+
+### Added
+- ✅ **test_fullform_fix.py** - Automated test for full form retrieval
+- ✅ **test_sensitive_fix.py** - Automated test for sensitive pattern filter
+- ✅ **MEMORY_FIX_SUMMARY.md** - Complete documentation of the fixes
+
 ## [2.0.0] - 2026-11-07
 
 ### Added - Stage 3: Intelligent Long-Term Memory

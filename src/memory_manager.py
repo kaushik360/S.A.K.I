@@ -23,7 +23,7 @@ class MemoryManager:
         print(f"🧠 Memory Manager initialized with {len(self.store.memories)} existing memories")
     
     def extract_and_store(self, user_message: str, assistant_message: str, 
-                          source: Optional[str] = None) -> int:
+                          source: Optional[str] = None, force: bool = False) -> int:
         """
         Analyze conversation and store any important memories.
         
@@ -31,14 +31,15 @@ class MemoryManager:
             user_message: What the user said
             assistant_message: How assistant responded
             source: Optional source reference
+            force: If True, bypass throttling and always extract
         
         Returns:
             Number of new memories stored
         """
         self.message_count += 1
         
-        # Check if we should extract (throttling)
-        if not self.extractor.should_extract(self.message_count):
+        # Check if we should extract (throttling), unless forced
+        if not force and not self.extractor.should_extract(self.message_count):
             return 0
         
         # Extract memories
@@ -81,12 +82,40 @@ class MemoryManager:
         # Handle meta-queries about memory itself (flexible matching)
         query_lower = query.lower()
         
-        # Check for meta-query keywords
+        # Check for queries about SAKI itself - MORE FLEXIBLE MATCHING
+        saki_query_keywords = [
+            'full form',
+            'fullform', 
+            'what does saki stand',
+            'saki stand',
+            'saki means',
+            'saki acronym',
+            'your full',
+            'your name stand',
+            'what saki mean'
+        ]
+        
+        # Check if any SAKI-related keyword appears in query
+        is_saki_query = any(keyword in query_lower for keyword in saki_query_keywords)
+        
+        if is_saki_query:
+            # Search for memories containing SAKI definition
+            results = []
+            for mem in self.store.get_all_memories():
+                content_lower = mem['content'].lower()
+                # Look for SAKI + definition keywords
+                if 'saki' in content_lower and any(word in content_lower for word in ['stands', 'stand', 'means', 'acronym', 'superior', 'autonomous', 'knitted', 'intelligence']):
+                    results.append(mem)
+            
+            if results:
+                print(f"🔍 Retrieved {len(results)} memories about SAKI")
+                return results
+        
+        # Check for meta-query keywords (about user)
         meta_keywords = [
             ('know', 'about', 'me'),
             ('remember', 'about', 'me'),
             ('memory', 'about', 'me'),
-            ('tell', 'me', 'what'),
             ('information', 'about', 'me'),
             ('learned', 'about', 'me')
         ]
@@ -110,11 +139,11 @@ class MemoryManager:
             is_meta_query = any(phrase in query_lower for phrase in exact_phrases)
         
         if is_meta_query:
-            # Return ALL memories for meta-queries, not just relevant ones
+            # Return ALL memories for meta-queries
             all_memories = self.store.get_all_memories()
             if all_memories:
                 print(f"🔍 Retrieved all {len(all_memories)} memories (meta-query)")
-                return all_memories[:limit * 2]  # Return more for overview questions
+                return all_memories  # Return all, not limited
             else:
                 return []
         
