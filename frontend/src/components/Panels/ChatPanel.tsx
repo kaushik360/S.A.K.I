@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import type { ChatMessage, ConnectionStatus, SakiState } from '../../types/chat'
+import { useVoiceRecorder } from '../../hooks/useVoiceRecorder'
 import '../../styles/chat.css'
 
 // Same limit as MAX_MESSAGE_CHARS in src/api_server.py
@@ -15,27 +16,52 @@ interface ChatPanelProps {
   messages: ChatMessage[]
   status: ConnectionStatus
   sakiState: SakiState
+  speaking: boolean
+  voiceEnabled: boolean
+  voiceAvailable: boolean
+  sttAvailable: boolean
   onSend: (text: string) => boolean
+  onSendAudio: (audio: Blob) => boolean
+  onToggleVoice: (enabled: boolean) => void
+  onStopSpeaking: () => void
   onClear: () => void
 }
 
 /**
  * The chat window that floats over the 3D scene.
- * It only DISPLAYS things and reports user actions (onSend, onClear);
- * the actual connection logic lives in hooks/useSakiSocket.ts.
+ * It only DISPLAYS things and reports user actions (onSend, onClear...);
+ * the connection logic lives in hooks/useSakiSocket.ts.
  */
-function ChatPanel({ messages, status, sakiState, onSend, onClear }: ChatPanelProps) {
-  const [draft, setDraft] = useState('')
-  const listRef = useRef<HTMLDivElement>(null)
+function ChatPanel(props: ChatPanelProps) {
+  const {
+    messages, status, sakiState, speaking,
+    voiceEnabled, voiceAvailable, sttAvailable,
+    onSend, onSendAudio, onToggleVoice, onStopSpeaking, onClear,
+  } = props
 
-  const thinking = sakiState === 'thinking'
-  const canSend = status === 'online' && !thinking && draft.trim().length > 0
+  const [draft, setDraft] = useState('')
+  const [hint, setHint] = useState('')
+  const listRef = useRef<HTMLDivElement>(null)
+  const recorder = useVoiceRecorder()
+  const holding = useRef(false)
+
+  const online = status === 'online'
+  const busy = sakiState !== 'idle'
+  const canSend = online && !busy && draft.trim().length > 0
+  const canTalk = online && !busy && sttAvailable && recorder.supported
 
   // Keep the newest message in view.
   useEffect(() => {
     const list = listRef.current
     if (list) list.scrollTop = list.scrollHeight
-  }, [messages, thinking])
+  }, [messages, busy])
+
+  // Hints disappear after a few seconds.
+  useEffect(() => {
+    if (!hint) return
+    const t = window.setTimeout(() => setHint(''), 4000)
+    return () => window.clearTimeout(t)
+  }, [hint])
 
   const submit = () => {
     if (!canSend) return
@@ -51,6 +77,52 @@ function ChatPanel({ messages, status, sakiState, onSend, onClear }: ChatPanelPr
     }
   }
 
+  // ---- push-to-talk: hold the mic button (mouse, touch, or Space/Enter) ----
+
+  const beginTalking = async () => {
+    if (!canTalk || holding.current) return
+    holding.current = true
+    setHint('')
+    if (speaking) onStopSpeaking()          // talking over SAKI interrupts her
+    const error = await recorder.start(endTalking)
+    if (error) {
+      holding.current = false
+      setHint(error)
+    }
+  }
+
+  async function endTalking() {
+    if (!holding.current) return
+    holding.current = false
+    const result = await recorder.stop()
+    if (result.ok) {
+      if (!onSendAudio(result.audio)) setHint('Not connected, recording not sent')
+    } else if (result.reason) {
+      setHint(result.reason)
+    }
+  }
+
+  const onPointerDown = (e: PointerEvent<HTMLButtonElement>) => {
+    // "Capture" keeps the release event coming to this button even if the
+    // finger/mouse slides off it while talking.
+    e.currentTarget.setPointerCapture(e.pointerId)
+    beginTalking()
+  }
+
+  const onMicKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+      e.preventDefault()
+      beginTalking()
+    }
+  }
+
+  const onMicKeyUp = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault()
+      endTalking()
+    }
+  }
+
   return (
     <section className="chat-panel" aria-label="Chat with SAKI">
       <header className="chat-header">
@@ -59,21 +131,40 @@ function ChatPanel({ messages, status, sakiState, onSend, onClear }: ChatPanelPr
           <span className="chat-status-dot" />
           {STATUS_LABEL[status]}
         </div>
-        <button
-          className="chat-clear"
-          onClick={onClear}
-          disabled={messages.length === 0 || thinking}
-          title="Start a fresh conversation (long-term memories are kept)"
-        >
-          Clear
-        </button>
+
+        <div className="chat-header-actions">
+          {speaking && (
+            <button className="chat-icon-btn" onClick={onStopSpeaking} title="Stop speaking">
+              ⏹
+            </button>
+          )}
+          {voiceAvailable && (
+            <button
+              className={`chat-icon-btn ${voiceEnabled ? 'chat-icon-btn--on' : ''}`}
+              onClick={() => onToggleVoice(!voiceEnabled)}
+              disabled={!online}
+              aria-pressed={voiceEnabled}
+              title={voiceEnabled ? 'Voice replies on (click to mute)' : 'Voice replies off (click to unmute)'}
+            >
+              {voiceEnabled ? '🔊' : '🔇'}
+            </button>
+          )}
+          <button
+            className="chat-clear"
+            onClick={onClear}
+            disabled={messages.length === 0 || busy}
+            title="Start a fresh conversation (long-term memories are kept)"
+          >
+            Clear
+          </button>
+        </div>
       </header>
 
       <div className="chat-messages" ref={listRef} aria-live="polite">
         {messages.length === 0 && (
           <div className="chat-empty">
-            {status === 'online'
-              ? 'Say hi to SAKI 👋'
+            {online
+              ? <>Say hi to SAKI 👋{sttAvailable && recorder.supported && <><br />Type, or hold 🎤 to talk</>}</>
               : <>Can't reach SAKI's backend.<br />Start it with <code>python src\api_server.py</code></>}
           </div>
         )}
@@ -85,12 +176,20 @@ function ChatPanel({ messages, status, sakiState, onSend, onClear }: ChatPanelPr
           </div>
         ))}
 
-        {thinking && (
-          <div className="chat-bubble chat-bubble--assistant chat-typing" aria-label="SAKI is thinking">
+        {busy && (
+          <div className="chat-bubble chat-bubble--assistant chat-typing"
+               aria-label={sakiState === 'transcribing' ? 'Transcribing your voice' : 'SAKI is thinking'}>
+            {sakiState === 'transcribing' && <em>Transcribing</em>}
             <span /><span /><span />
           </div>
         )}
       </div>
+
+      {(hint || recorder.recording) && (
+        <div className={`chat-hint ${recorder.recording ? 'chat-hint--rec' : ''}`} role="status">
+          {recorder.recording ? '● Recording… release to send' : hint}
+        </div>
+      )}
 
       <div className="chat-input-row">
         <textarea
@@ -98,11 +197,27 @@ function ChatPanel({ messages, status, sakiState, onSend, onClear }: ChatPanelPr
           value={draft}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={status === 'online' ? 'Message SAKI…' : 'Waiting for backend…'}
+          placeholder={online ? 'Message SAKI…' : 'Waiting for backend…'}
           rows={2}
           maxLength={MAX_CHARS}
-          disabled={status !== 'online'}
+          disabled={!online}
         />
+        {sttAvailable && recorder.supported && (
+          <button
+            className={`chat-mic ${recorder.recording ? 'chat-mic--rec' : ''}`}
+            onPointerDown={onPointerDown}
+            onPointerUp={endTalking}
+            onPointerCancel={endTalking}
+            onKeyDown={onMicKeyDown}
+            onKeyUp={onMicKeyUp}
+            onContextMenu={e => e.preventDefault()}  // no menu on long-press (phones)
+            disabled={!canTalk && !recorder.recording}
+            aria-label="Hold to talk"
+            title="Hold to talk"
+          >
+            🎤
+          </button>
+        )}
         <button className="chat-send" onClick={submit} disabled={!canSend}>
           Send
         </button>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CONFIG } from '../config'
+import { AudioQueue } from '../services/audioPlayer'
 import type {
   ChatMessage,
   ClientMessage,
@@ -17,24 +18,41 @@ import type {
  * exactly one place.
  *
  * Features:
- *  - connects on page load
- *  - reconnects automatically if the backend stops/restarts (1s, 2s, 4s ... max 10s)
+ *  - connects on page load, reconnects automatically (1s, 2s, 4s ... max 10s)
  *  - keeps the list of chat bubbles
- *  - tracks whether SAKI is "thinking" (the avatar will use this later)
+ *  - tracks what SAKI is doing: transcribing / thinking / speaking
+ *    (the avatar will use these later)
+ *  - voice: plays spoken replies, sends microphone recordings
  */
 export function useSakiSocket() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const [sakiState, setSakiState] = useState<SakiState>('idle')
+  const [speaking, setSpeaking] = useState(false)
+  const [voiceEnabled, setVoiceEnabled] = useState(false)
+  const [voiceAvailable, setVoiceAvailable] = useState(false)
+  const [sttAvailable, setSttAvailable] = useState(false)
 
   // useRef = a box that keeps a value between renders WITHOUT causing a
-  // re-render when it changes. Perfect for the socket object and an ID counter.
+  // re-render when it changes. Perfect for the socket, the audio player,
+  // an ID counter, and values the socket callbacks need to read.
   const wsRef = useRef<WebSocket | null>(null)
   const nextId = useRef(1)
+  const voiceEnabledRef = useRef(false)
+  const playerRef = useRef<AudioQueue | null>(null)
 
   const addMessage = useCallback((role: ChatMessage['role'], text: string) => {
     setMessages(prev => [...prev, { id: nextId.current++, role, text }])
   }, [])
+
+  // The audio player is created once and lives as long as the page.
+  if (!playerRef.current) {
+    playerRef.current = new AudioQueue(
+      setSpeaking,
+      () => addMessage('notice', 'The browser blocked audio. Click anywhere on the page, then try again.'),
+    )
+  }
+  const player = playerRef.current
 
   useEffect(() => {
     // These variables belong to THIS run of the effect. In development React
@@ -58,7 +76,7 @@ export function useSakiSocket() {
       }
 
       ws.onmessage = (event) => {
-        if (disposed) return
+        if (disposed || typeof event.data !== 'string') return
         let msg: ServerMessage
         try {
           msg = JSON.parse(event.data)
@@ -68,18 +86,41 @@ export function useSakiSocket() {
 
         switch (msg.type) {
           case 'connected':
+            setVoiceAvailable(msg.voice_available)
+            setSttAvailable(msg.stt_available)
             // A reconnect creates a NEW session on the server, so its
             // short-term history is empty. Long-term memories are kept.
             if (hadSession) {
               addMessage('notice', 'Reconnected. SAKI started a fresh conversation (long-term memories are kept).')
             }
             hadSession = true
+            // The new server session starts with voice off: re-apply the choice.
+            if (voiceEnabledRef.current && msg.voice_available) {
+              ws.send(JSON.stringify({ type: 'set_voice', enabled: true } satisfies ClientMessage))
+            } else {
+              voiceEnabledRef.current = false
+              setVoiceEnabled(false)
+            }
             break
           case 'status':
             setSakiState(msg.state)
             break
+          case 'transcript':
+            addMessage('user', `🎤 ${msg.text}`)
+            break
           case 'assistant_message':
+            player.begin(msg.reply_id)
             addMessage('assistant', msg.text)
+            break
+          case 'audio_chunk':
+            player.push(msg.reply_id, msg.data, msg.mime)
+            break
+          case 'audio_end':
+            player.end(msg.reply_id)
+            break
+          case 'voice_state':
+            voiceEnabledRef.current = msg.enabled
+            setVoiceEnabled(msg.enabled)
             break
           case 'memory_update':
             addMessage('notice', `💾 SAKI saved ${msg.stored} new ${msg.stored === 1 ? 'memory' : 'memories'}`)
@@ -100,6 +141,7 @@ export function useSakiSocket() {
       ws.onclose = () => {
         if (wsRef.current === ws) wsRef.current = null
         setSakiState('idle')
+        player.stop()
         if (disposed) return
 
         setStatus('offline')
@@ -120,12 +162,18 @@ export function useSakiSocket() {
       window.clearTimeout(reconnectTimer)
       wsRef.current?.close()
       wsRef.current = null
+      player.stop()
     }
-  }, [addMessage])
+  }, [addMessage, player])
+
+  const openSocket = (): WebSocket | null => {
+    const ws = wsRef.current
+    return ws && ws.readyState === WebSocket.OPEN ? ws : null
+  }
 
   const send = (msg: ClientMessage): boolean => {
-    const ws = wsRef.current
-    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    const ws = openSocket()
+    if (!ws) return false
     ws.send(JSON.stringify(msg))
     return true
   }
@@ -135,14 +183,41 @@ export function useSakiSocket() {
     const trimmed = text.trim()
     if (!trimmed) return false
     if (!send({ type: 'user_message', text: trimmed })) return false
+    player.stop()                  // a new question interrupts SAKI's speech
     addMessage('user', trimmed)
     return true
   }
 
+  /** Send a microphone recording (as a binary WebSocket frame). */
+  const sendAudio = (audio: Blob): boolean => {
+    const ws = openSocket()
+    if (!ws) return false
+    player.stop()
+    ws.send(audio)
+    return true
+  }
+
+  /** Turn spoken replies on or off. The server confirms with voice_state. */
+  const setVoice = (enabled: boolean) => {
+    if (!enabled) player.stop()
+    send({ type: 'set_voice', enabled })
+  }
+
+  /** Stop the current spoken reply (here and on the server). */
+  const stopSpeaking = () => {
+    player.stop()
+    send({ type: 'stop_speech' })
+  }
+
   /** Ask the server to forget this conversation (memories are kept). */
   const clearChat = () => {
+    player.stop()
     if (!send({ type: 'clear' })) setMessages([])
   }
 
-  return { messages, status, sakiState, sendMessage, clearChat }
+  return {
+    messages, status, sakiState, speaking,
+    voiceEnabled, voiceAvailable, sttAvailable,
+    sendMessage, sendAudio, setVoice, stopSpeaking, clearChat,
+  }
 }

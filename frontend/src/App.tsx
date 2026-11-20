@@ -11,7 +11,7 @@ function App() {
 
   // Connection to the Python backend. It lives here in App (not inside
   // ChatPanel) so the avatar can also react to sakiState in a later phase.
-  const { messages, status, sakiState, sendMessage, clearChat } = useSakiSocket()
+  const saki = useSakiSocket()
 
   // Toggle debug panel with 'D' key.
   // useEffect (not useState) is the correct place for listeners: React
@@ -51,11 +51,18 @@ function App() {
       {showDebug && <ModelDebugPanel />}
 
       <ChatPanel
-        messages={messages}
-        status={status}
-        sakiState={sakiState}
-        onSend={sendMessage}
-        onClear={clearChat}
+        messages={saki.messages}
+        status={saki.status}
+        sakiState={saki.sakiState}
+        speaking={saki.speaking}
+        voiceEnabled={saki.voiceEnabled}
+        voiceAvailable={saki.voiceAvailable}
+        sttAvailable={saki.sttAvailable}
+        onSend={saki.sendMessage}
+        onSendAudio={saki.sendAudio}
+        onToggleVoice={saki.setVoice}
+        onStopSpeaking={saki.stopSpeaking}
+        onClear={saki.clearChat}
       />
 
       <div style={{

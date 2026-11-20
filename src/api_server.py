@@ -2,6 +2,7 @@
 SAKI API Server - the bridge between the React frontend and SAKI's Python brain.
 
     React (browser)  <--WebSocket-->  this file (FastAPI)  -->  saki_core.SakiSession
+                                                           -->  voice_service (TTS / STT)
 
 Run from the project root:
     python src\\api_server.py
@@ -13,25 +14,34 @@ Then:
 WHY A WEBSOCKET (and not plain HTTP)?
     HTTP is "ask once, get one answer". A WebSocket is a phone call that
     stays open: either side can talk at any time. SAKI needs that, because
-    the server will push several things per message ("thinking...", the
-    reply, later audio and avatar cues) without the browser asking for each.
+    the server pushes several things per message ("thinking...", the reply,
+    audio pieces, memory notices) without the browser asking for each.
 
-MESSAGE FORMAT (JSON, every message has a "type")
+MESSAGE FORMAT
+    Text frames carry JSON with a "type". Binary frames carry microphone audio.
+
     Browser -> server:
         {"type": "user_message", "text": "Hi SAKI"}
+        <binary frame>                          a voice recording (webm/ogg/mp4/wav/mp3)
+        {"type": "set_voice", "enabled": true}  turn spoken replies on/off
+        {"type": "stop_speech"}                 stop the current spoken reply
         {"type": "clear"}                       start a fresh conversation
         {"type": "ping"}                        connection check
     Server -> browser:
-        {"type": "connected", "session_id": "ab12cd34"}
-        {"type": "status", "state": "thinking" | "idle"}
-        {"type": "assistant_message", "text": "...", "memories_used": 2}
+        {"type": "connected", "session_id": "ab12cd34",
+         "voice_available": true, "stt_available": true}
+        {"type": "status", "state": "transcribing" | "thinking" | "idle"}
+        {"type": "transcript", "text": "what you said"}
+        {"type": "assistant_message", "reply_id": 3, "text": "...", "memories_used": 2}
+        {"type": "audio_chunk", "reply_id": 3, "index": 0,
+         "mime": "audio/mpeg", "data": "<base64 mp3>"}
+        {"type": "audio_end", "reply_id": 3}    no more audio for this reply
+        {"type": "voice_state", "enabled": true}
         {"type": "memory_update", "stored": 1}  sent a bit AFTER the reply,
                                                 only if new memories were saved
         {"type": "cleared"}
         {"type": "pong"}
         {"type": "error", "message": "..."}
-
-Phase 2 is text only. Voice and avatar messages are added in later phases.
 """
 
 import sys
@@ -48,6 +58,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 import asyncio
+import base64
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -60,6 +71,7 @@ from config import Config
 from conversation_manager import ConversationManager
 from memory_manager import MemoryManager
 from saki_core import SakiSession
+from voice_service import SpeechToText, TextToSpeech, prepare_speech
 
 
 # ---------------------------------------------------------------------- #
@@ -79,6 +91,9 @@ ALLOWED_ORIGINS = [
 
 # Reject absurdly long messages (protects your Groq quota).
 MAX_MESSAGE_CHARS = 4000
+
+# A 60-second browser recording is well under 1 MB; 5 MB leaves lots of room.
+MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
 
 # ---------------------------------------------------------------------- #
@@ -102,10 +117,33 @@ def build_shared_parts() -> dict:
     }
 
 
+def build_voice_parts() -> dict:
+    """
+    Create text-to-speech and speech-to-text, if possible.
+    Voice is optional: if it can't start, SAKI still works as text chat.
+    """
+    tts = stt = None
+    if Config.FISH_API_KEY:
+        try:
+            tts = TextToSpeech()
+        except Exception as e:
+            print(f"⚠️  Voice output disabled: {e}")
+    else:
+        print("ℹ️  Voice output disabled (no FISH_API_KEY in .env)")
+    try:
+        stt = SpeechToText()
+    except Exception as e:
+        print(f"⚠️  Voice input disabled: {e}")
+    return {"tts": tts, "stt": stt}
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Runs once when the server starts (before yield) and stops (after)."""
     app.state.parts = build_shared_parts()
+    voice = build_voice_parts()
+    app.state.tts = voice["tts"]
+    app.state.stt = voice["stt"]
     # Only one memory extraction at a time may write the memory file.
     # (Chat replies don't write memories, so they don't need this lock.)
     app.state.memory_lock = asyncio.Lock()
@@ -113,14 +151,16 @@ async def lifespan(app: FastAPI):
     app.state.bg_tasks = set()
     app.state.connections = 0
     print(f"\n🤖 SAKI API Server Started on http://{HOST}:{PORT}")
-    print(f"   WebSocket: ws://{HOST}:{PORT}/ws\n")
+    print(f"   WebSocket: ws://{HOST}:{PORT}/ws")
+    print(f"   Voice output: {'on' if app.state.tts else 'off'} | "
+          f"Voice input: {'on' if app.state.stt else 'off'}\n")
 
     yield
 
-    # On shutdown (Ctrl+C), let running extractions finish so no memory is lost.
+    # On shutdown (Ctrl+C), let running jobs finish so no memory is lost.
     pending = list(app.state.bg_tasks)
     if pending:
-        print(f"💭 Finishing {len(pending)} memory extraction(s) before exit...")
+        print(f"💭 Finishing {len(pending)} background job(s) before exit...")
         await asyncio.wait(pending, timeout=15)
     print("\n👋 SAKI API Server stopped\n")
 
@@ -146,18 +186,45 @@ async def health():
     return {
         "status": "healthy",
         "ai_model": Config.MODEL_NAME,
+        "voice": app.state.tts is not None,
+        "stt": app.state.stt is not None,
         "connections": app.state.connections,
     }
 
 
 # ---------------------------------------------------------------------- #
-# WebSocket endpoint
+# Helpers
 # ---------------------------------------------------------------------- #
 
 async def send(ws: WebSocket, msg_type: str, **data):
     """Send one JSON message: {"type": msg_type, ...data}."""
     await ws.send_json({"type": msg_type, **data})
 
+
+async def safe_send(ws: WebSocket, conn: dict, msg_type: str, **data):
+    """send() for background jobs: the tab may have closed in the meantime."""
+    if not conn["open"]:
+        return
+    try:
+        await send(ws, msg_type, **data)
+    except Exception:
+        pass
+
+
+def run_in_background(coro):
+    """
+    Start a job without waiting for it ("fire and forget"), but remember it
+    so shutdown can wait for it. asyncio only keeps weak references to
+    tasks, so without app.state.bg_tasks a task could vanish mid-run.
+    """
+    task = asyncio.create_task(coro)
+    app.state.bg_tasks.add(task)
+    task.add_done_callback(app.state.bg_tasks.discard)
+
+
+# ---------------------------------------------------------------------- #
+# WebSocket endpoint
+# ---------------------------------------------------------------------- #
 
 @app.websocket("/ws")
 async def chat_socket(ws: WebSocket):
@@ -175,22 +242,36 @@ async def chat_socket(ws: WebSocket):
     await ws.accept()
 
     session = SakiSession(**app.state.parts)
-    # Per-connection flags; background jobs check "open" before replying.
-    conn = {"open": True}
+    # Per-connection state:
+    #   open        - background jobs check this before sending
+    #   voice       - does this tab want spoken replies?
+    #   reply_id    - counter; every reply gets a new number
+    #   speaking_id - the reply currently being spoken (None = silent).
+    #                 Changing it tells a running speech job to stop.
+    conn = {"open": True, "voice": False, "reply_id": 0, "speaking_id": None}
     session_id = uuid.uuid4().hex[:8]
     app.state.connections += 1
     print(f"🔌 Client connected   [{session_id}] ({app.state.connections} open)")
-    await send(ws, "connected", session_id=session_id)
+    await send(ws, "connected", session_id=session_id,
+               voice_available=app.state.tts is not None,
+               stt_available=app.state.stt is not None)
 
     try:
         while True:
+            message = await ws.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+
+            # Binary frame = a voice recording from the microphone.
+            if message.get("bytes") is not None:
+                await handle_audio(ws, session, conn, message["bytes"])
+                continue
+
             try:
-                raw = await ws.receive_text()
-                msg = json.loads(raw)
+                msg = json.loads(message.get("text") or "")
                 if not isinstance(msg, dict):
                     raise ValueError
-            except (KeyError, ValueError):
-                # KeyError: a binary frame was sent; ValueError: bad JSON.
+            except ValueError:
                 await send(ws, "error", message="Messages must be JSON objects")
                 continue
 
@@ -200,6 +281,7 @@ async def chat_socket(ws: WebSocket):
         pass
     finally:
         conn["open"] = False
+        conn["speaking_id"] = None
         app.state.connections -= 1
         print(f"🔌 Client disconnected [{session_id}] ({app.state.connections} open)")
         # Same idea as main.py's exit handler: don't lose facts from the
@@ -215,45 +297,9 @@ async def chat_socket(ws: WebSocket):
             run_in_background(final_extraction())
 
 
-def run_in_background(coro):
-    """
-    Start a job without waiting for it ("fire and forget"), but remember it
-    so shutdown can wait for it. asyncio only keeps weak references to
-    tasks, so without app.state.bg_tasks a task could vanish mid-run.
-    """
-    task = asyncio.create_task(coro)
-    app.state.bg_tasks.add(task)
-    task.add_done_callback(app.state.bg_tasks.discard)
-
-
-def start_background_extraction(ws: WebSocket, session: SakiSession, conn: dict,
-                                user_text: str, reply: str):
-    """
-    Extract memories from one exchange WITHOUT making the user wait.
-
-    Before Phase 3 the order was: AI reply -> extraction (a 2nd LLM call,
-    1-2 s) -> send reply. Now the reply is sent first and this job runs
-    afterwards. asyncio.create_task means "start this, but don't wait for it".
-    """
-    async def run():
-        try:
-            async with app.state.memory_lock:
-                stored = await asyncio.to_thread(session.extract_memories, user_text, reply)
-        except Exception as e:
-            print(f"⚠️  Background extraction failed: {e}")
-            return
-        if stored and conn["open"]:
-            try:
-                await send(ws, "memory_update", stored=stored)
-            except Exception:
-                pass  # the tab closed in the meantime; the memory is saved anyway
-
-    run_in_background(run())
-
-
 async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: dict):
     """
-    Route one incoming message by its "type".
+    Route one incoming JSON message by its "type".
 
     The receive loop awaits this function, so each connection handles one
     message at a time: a second message waits until SAKI has answered the first.
@@ -264,8 +310,22 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
         await send(ws, "pong")
 
     elif msg_type == "clear":
+        conn["speaking_id"] = None
         session.clear()
         await send(ws, "cleared")
+
+    elif msg_type == "set_voice":
+        enabled = bool(msg.get("enabled"))
+        if enabled and app.state.tts is None:
+            await send(ws, "error", message="Voice output needs FISH_API_KEY in .env")
+            enabled = False
+        conn["voice"] = enabled
+        if not enabled:
+            conn["speaking_id"] = None
+        await send(ws, "voice_state", enabled=enabled)
+
+    elif msg_type == "stop_speech":
+        conn["speaking_id"] = None
 
     elif msg_type == "user_message":
         text = msg.get("text")
@@ -275,32 +335,138 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
         if len(text) > MAX_MESSAGE_CHARS:
             await send(ws, "error", message=f"Message too long (max {MAX_MESSAGE_CHARS} characters)")
             return
-
-        await send(ws, "status", state="thinking")
-        try:
-            # session.chat is ordinary (blocking) code that waits on Groq
-            # for seconds. to_thread runs it on a helper thread so the
-            # server stays responsive to other connections meanwhile.
-            # extract=False: memories are extracted in the background below.
-            result = await asyncio.to_thread(session.chat, text, False)
-        except Exception as e:
-            print(f"❌ Chat turn failed: {e}")
-            await send(ws, "error", message="Something went wrong on SAKI's side.")
-        else:
-            if result.ok:
-                await send(
-                    ws, "assistant_message",
-                    text=result.reply,
-                    memories_used=len(result.memories_used),
-                )
-                start_background_extraction(ws, session, conn, text, result.reply)
-            else:
-                await send(ws, "error", message=result.error)
-        finally:
-            await send(ws, "status", state="idle")
+        await run_chat_turn(ws, session, conn, text)
 
     else:
         await send(ws, "error", message=f"Unknown message type: {msg_type!r}")
+
+
+async def handle_audio(ws: WebSocket, session: SakiSession, conn: dict, audio: bytes):
+    """A voice recording arrived: transcribe it, show it, then answer it like typed text."""
+    if app.state.stt is None:
+        await send(ws, "error", message="Voice input is not available on the server")
+        return
+    if len(audio) > MAX_AUDIO_BYTES:
+        await send(ws, "error", message="Recording too large")
+        return
+    extension = SpeechToText.guess_extension(audio)
+    if extension is None:
+        await send(ws, "error", message="Unsupported audio format")
+        return
+
+    conn["speaking_id"] = None  # the user is talking: SAKI stops talking
+    await send(ws, "status", state="transcribing")
+    try:
+        transcript = await asyncio.to_thread(app.state.stt.transcribe, audio, extension)
+    except Exception as e:
+        print(f"❌ Transcription failed: {e}")
+        transcript = None
+        error = "Rate limit reached, try again shortly" if "429" in str(e) else "Couldn't transcribe that"
+    else:
+        error = "Didn't catch that, please try again"
+
+    if not transcript:
+        await send(ws, "error", message=error)
+        await send(ws, "status", state="idle")
+        return
+
+    await send(ws, "transcript", text=transcript)
+    await run_chat_turn(ws, session, conn, transcript[:MAX_MESSAGE_CHARS])
+
+
+async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: str):
+    """One chat turn: ask SAKI, send the reply, then extract memories / speak in the background."""
+    conn["speaking_id"] = None  # a new question interrupts the previous spoken reply
+    await send(ws, "status", state="thinking")
+    try:
+        # session.chat is ordinary (blocking) code that waits on Groq
+        # for seconds. to_thread runs it on a helper thread so the
+        # server stays responsive to other connections meanwhile.
+        # extract=False: memories are extracted in the background below.
+        result = await asyncio.to_thread(session.chat, text, False)
+    except Exception as e:
+        print(f"❌ Chat turn failed: {e}")
+        await send(ws, "error", message="Something went wrong on SAKI's side.")
+    else:
+        if result.ok:
+            conn["reply_id"] += 1
+            reply_id = conn["reply_id"]
+            await send(
+                ws, "assistant_message",
+                reply_id=reply_id,
+                text=result.reply,
+                memories_used=len(result.memories_used),
+            )
+            if conn["voice"] and app.state.tts is not None:
+                start_speech(ws, conn, reply_id, result.reply)
+            start_background_extraction(ws, session, conn, text, result.reply)
+        else:
+            await send(ws, "error", message=result.error)
+    finally:
+        await send(ws, "status", state="idle")
+
+
+# ---------------------------------------------------------------------- #
+# Background jobs
+# ---------------------------------------------------------------------- #
+
+def start_background_extraction(ws: WebSocket, session: SakiSession, conn: dict,
+                                user_text: str, reply: str):
+    """
+    Extract memories from one exchange WITHOUT making the user wait.
+
+    Before Phase 3 the order was: AI reply -> extraction (a 2nd LLM call,
+    1-2 s) -> send reply. Now the reply is sent first and this job runs
+    afterwards.
+    """
+    async def run():
+        try:
+            async with app.state.memory_lock:
+                stored = await asyncio.to_thread(session.extract_memories, user_text, reply)
+        except Exception as e:
+            print(f"⚠️  Background extraction failed: {e}")
+            return
+        if stored:
+            await safe_send(ws, conn, "memory_update", stored=stored)
+
+    run_in_background(run())
+
+
+def start_speech(ws: WebSocket, conn: dict, reply_id: int, text: str):
+    """
+    Turn a reply into audio, one short piece at a time, and stream it.
+
+    The browser starts playing piece 1 while piece 2 is still being made,
+    so SAKI starts talking after ~1 s instead of after the whole reply.
+    Before each piece we check conn["speaking_id"]: if it changed (new
+    message, stop button, voice turned off), this job quietly stops.
+    """
+    conn["speaking_id"] = reply_id
+
+    def still_wanted() -> bool:
+        return conn["open"] and conn["speaking_id"] == reply_id
+
+    async def run():
+        try:
+            for index, piece in enumerate(prepare_speech(text)):
+                if not still_wanted():
+                    return
+                audio = await asyncio.to_thread(app.state.tts.synthesize, piece)
+                if not still_wanted():
+                    return
+                await safe_send(ws, conn, "audio_chunk", reply_id=reply_id, index=index,
+                                mime="audio/mpeg",
+                                data=base64.b64encode(audio).decode("ascii"))
+        except Exception as e:
+            print(f"⚠️  Text-to-speech failed: {e}")
+            await safe_send(ws, conn, "error", message="Voice output failed for this reply")
+        finally:
+            # Tell the browser this reply's audio is complete (or cut short).
+            await safe_send(ws, conn, "audio_end", reply_id=reply_id)
+            if conn["speaking_id"] == reply_id:
+                conn["speaking_id"] = None
+
+    run_in_background(run())
 
 
 if __name__ == "__main__":

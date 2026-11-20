@@ -13,6 +13,7 @@ import queue
 import time
 from fishaudio import FishAudio
 from config import Config
+from voice_text import clean_text, limit_length, split_into_chunks
 
 # Try to import pygame for audio playback
 try:
@@ -76,12 +77,7 @@ class VoiceHandler:
             return
 
         if Config.VOICE_MAX_CHARS > 0 and len(cleaned) > Config.VOICE_MAX_CHARS:
-            truncated = cleaned[:Config.VOICE_MAX_CHARS]
-            last_boundary = max(
-                truncated.rfind('.'), truncated.rfind('!'),
-                truncated.rfind('?'), truncated.rfind('\n')
-            )
-            cleaned = truncated[:last_boundary + 1] if last_boundary > 0 else truncated
+            cleaned = limit_length(cleaned, Config.VOICE_MAX_CHARS)
             print(f"🔇 Long reply: speaking the first {len(cleaned)} characters")
 
         chunks = self._split_into_chunks(cleaned, max_len=300)
@@ -339,60 +335,14 @@ class VoiceHandler:
     # Text cleaning & chunking
     # ------------------------------------------------------------------ #
 
+    # The logic now lives in voice_text.py (shared with the web server).
+    # These methods are kept so existing callers work unchanged.
+
     def _clean_text(self, text: str) -> str:
-        text = re.sub(r'```[\s\S]*?```', 'see the code on screen', text)
-        text = re.sub(r'`([^`]+)`', r'\1', text)
-        text = re.sub(r'https?://\S+', '', text)
-        text = re.sub(r'^[❌✅].+$', '', text, flags=re.MULTILINE)
-        text = re.sub(r'[\U0001F300-\U0001F9FF\U0001F600-\U0001F64F'
-                      r'\U0001F680-\U0001F6FF\u2600-\u26FF\u2700-\u27BF]', '', text)
-        text = re.sub(r'[*`]', '', text)
-        text = re.sub(r'(?<!\w)_(?!\w)', ' ', text)
-        text = re.sub(r'(?<=\s)_|_(?=\s)', ' ', text)
-        text = re.sub(r'^#+\s+', '', text, flags=re.MULTILINE)
-        text = re.sub(r'^>\s+', '', text, flags=re.MULTILINE)
-        text = re.sub(r'\n+', ' ', text)
-        text = re.sub(r'\s+', ' ', text)
-        return text.strip()
+        return clean_text(text)
 
     def _split_into_chunks(self, text: str, max_len: int = 300) -> list:
-        if len(text) <= max_len:
-            return [text]
-
-        chunks, current_chunk = [], ""
-        sentences = re.split(r'([.!?\n]+)', text)
-
-        combined = []
-        for i in range(0, len(sentences) - 1, 2):
-            combined.append(sentences[i] + (sentences[i + 1] if i + 1 < len(sentences) else ''))
-        if len(sentences) % 2 == 1:
-            combined.append(sentences[-1])
-
-        for sentence in combined:
-            sentence = sentence.strip()
-            if not sentence:
-                continue
-            if len(current_chunk) + len(sentence) + 1 <= max_len:
-                current_chunk = (current_chunk + " " + sentence).strip()
-            else:
-                if current_chunk:
-                    chunks.append(current_chunk)
-                if len(sentence) > max_len:
-                    parts, temp = re.split(r'(,)', sentence), ""
-                    for part in parts:
-                        if len(temp) + len(part) <= max_len:
-                            temp += part
-                        else:
-                            if temp:
-                                chunks.append(temp.strip())
-                            temp = part
-                    current_chunk = temp.strip()
-                else:
-                    current_chunk = sentence
-
-        if current_chunk:
-            chunks.append(current_chunk)
-        return chunks
+        return split_into_chunks(text, max_len)
 
     def __del__(self):
         if self.worker_running:
