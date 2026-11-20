@@ -44,7 +44,11 @@ function App() {
             Loading SAKI...
           </div>
         }>
-          <AvatarScene />
+          <AvatarScene signals={{
+            sakiState: saki.sakiState,
+            speaking: saki.speaking,
+            getSpeechLevel: saki.getSpeechLevel,
+          }} />
         </Suspense>
       </ErrorBoundary>
       

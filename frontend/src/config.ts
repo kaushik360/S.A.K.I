@@ -1,7 +1,9 @@
 // Configuration for the 3D avatar scene
 export const CONFIG = {
   // Model path (relative to public directory)
-  MODEL_PATH: '/models/saki.glb',
+  // saki_rigged.glb = saki.glb + a 5-bone skeleton (made by tools/blender/rig_saki.py).
+  // Switch back to '/models/saki.glb' for the original, unanimated model.
+  MODEL_PATH: '/models/saki_rigged.glb',
   
   // Camera settings
   CAMERA: {

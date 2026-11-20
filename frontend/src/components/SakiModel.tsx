@@ -1,13 +1,25 @@
 import { useEffect, useRef, Suspense } from 'react'
 import { useGLTF } from '@react-three/drei'
-import { useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { CONFIG } from '../config'
+import { AvatarMotion, findRig } from './avatarMotion'
+import type { AvatarSignals } from '../types/avatar'
 
-function ModelContent() {
+interface SakiModelProps {
+  signals: AvatarSignals
+}
+
+function ModelContent({ signals }: SakiModelProps) {
   const { camera } = useThree()
   const modelRef = useRef<THREE.Group>(null)
-  
+  const motionRef = useRef<AvatarMotion | null>(null)
+
+  // useFrame runs ~60 times a second; reading signals through a ref means
+  // it always sees the latest values without re-creating anything.
+  const signalsRef = useRef(signals)
+  signalsRef.current = signals
+
   // Load the GLB model - useGLTF suspends until loaded
   const gltf = useGLTF(CONFIG.MODEL_PATH, true)
 
@@ -45,7 +57,9 @@ function ModelContent() {
     // Calculate what portion to show based on BOTTOM_CROP
     const cropHeight = size.y * CONFIG.FRAMING.BOTTOM_CROP
     const visibleHeight = size.y - cropHeight
-    const visibleCenterY = (size.y - cropHeight) / 2
+    // Middle of the VISIBLE part (from the crop line up to the top of the head).
+    // Was (size.y - cropHeight) / 2, which aimed at the hips and cut off the head.
+    const visibleCenterY = cropHeight + visibleHeight / 2
 
     // Calculate camera distance to frame the visible portion
     const maxDim = Math.max(size.x, visibleHeight)
@@ -90,15 +104,31 @@ function ModelContent() {
         }
       }
     })
+
+    // Step 5: Find the skeleton (only in the rigged model) and start animating.
+    const rig = findRig(model)
+    if (rig) {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      motionRef.current = new AvatarMotion(rig, reduceMotion ? 0.35 : 1)
+    } else {
+      motionRef.current = null
+      console.warn('Model has no rig (head/neck/chest/spine bones): avatar will stay still')
+    }
   }, [gltf, camera])
+
+  // Every frame: compute the next pose. dt is capped so a background tab
+  // coming back doesn't cause a jump.
+  useFrame((state, delta) => {
+    motionRef.current?.update(state.clock.elapsedTime, Math.min(delta, 0.1), signalsRef.current)
+  })
 
   return <primitive ref={modelRef} object={gltf.scene} />
 }
 
-function SakiModel() {
+function SakiModel({ signals }: SakiModelProps) {
   return (
     <Suspense fallback={null}>
-      <ModelContent />
+      <ModelContent signals={signals} />
     </Suspense>
   )
 }

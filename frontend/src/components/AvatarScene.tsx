@@ -7,8 +7,10 @@ import { CONFIG } from '../config'
 import GridFloor from './GridFloor'
 import ThemeToggle from './ThemeToggle'
 import { isTypingTarget } from '../utils/keyboard'
+import MoodLight from './MoodLight'
+import type { AvatarSignals } from '../types/avatar'
 
-function AvatarScene() {
+function AvatarScene({ signals }: { signals: AvatarSignals }) {
   const [orbitEnabled, setOrbitEnabled] = useState<boolean>(CONFIG.CONTROLS.ORBIT_ENABLED_DEFAULT)
   const [isDarkMode, setIsDarkMode] = useState(false)
 
@@ -82,8 +84,11 @@ function AvatarScene() {
           intensity={0.4}
         />
 
-        {/* The SAKI 3D model */}
-        <SakiModel />
+        {/* Soft coloured light that reflects SAKI's state */}
+        <MoodLight signals={signals} />
+
+        {/* The SAKI 3D model (animated: breathing, head motion, nodding while speaking) */}
+        <SakiModel signals={signals} />
 
         {/* Debug orbit controls */}
         {orbitEnabled && (

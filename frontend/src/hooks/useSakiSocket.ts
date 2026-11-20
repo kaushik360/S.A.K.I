@@ -184,6 +184,7 @@ export function useSakiSocket() {
     if (!trimmed) return false
     if (!send({ type: 'user_message', text: trimmed })) return false
     player.stop()                  // a new question interrupts SAKI's speech
+    player.unlock()                // we're inside a user gesture: start the audio meter
     addMessage('user', trimmed)
     return true
   }
@@ -193,13 +194,15 @@ export function useSakiSocket() {
     const ws = openSocket()
     if (!ws) return false
     player.stop()
+    player.unlock()
     ws.send(audio)
     return true
   }
 
   /** Turn spoken replies on or off. The server confirms with voice_state. */
   const setVoice = (enabled: boolean) => {
-    if (!enabled) player.stop()
+    if (enabled) player.unlock()
+    else player.stop()
     send({ type: 'set_voice', enabled })
   }
 
@@ -215,9 +218,13 @@ export function useSakiSocket() {
     if (!send({ type: 'clear' })) setMessages([])
   }
 
+  /** Loudness of SAKI's voice right now (0..1), for avatar animation. */
+  const getSpeechLevel = useCallback(() => player.getLevel(), [player])
+
   return {
     messages, status, sakiState, speaking,
     voiceEnabled, voiceAvailable, sttAvailable,
     sendMessage, sendAudio, setVoice, stopSpeaking, clearChat,
+    getSpeechLevel,
   }
 }
