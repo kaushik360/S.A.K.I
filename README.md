@@ -64,7 +64,11 @@ cd frontend; npm install; cd ..
 copy .env.example .env          # add your API keys to .env
 ```
 
-Then run, in two terminals:
+Then **double-click `start_saki.bat`**. It checks your setup, starts the backend and the
+dashboard in their own windows, waits until both are ready and opens SAKI in your browser.
+Close the "SAKI Backend" and "SAKI Frontend" windows to stop her.
+
+Or start them yourself, in two terminals:
 
 ```powershell
 python src\api_server.py        # backend  → http://127.0.0.1:8000
