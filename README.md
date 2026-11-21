@@ -1,51 +1,131 @@
-# SAKI - Personal AI Companion
+<div align="center">
 
-**S**mart **A**I **K**ompanion **I**nterface
+# ✦ S.A.K.I
 
-## About
-SAKI is my personal AI companion project - a portfolio piece and practical tool that combines:
-- ChatGPT-like intelligence
-- Voice interaction (speak to her, hear her answer)
-- Persistent long-term memory
-- A 3D anime avatar that breathes, listens, blinks and talks
-- Smart home integration (future)
+### **S**mart **A**I **K**ompanion **I**nterface
 
-## Current Status
+*A personal AI companion with long-term memory, a voice, and a living 3D anime avatar.*
 
-| Stage | Status |
+![Python](https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-WebSocket-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-3D-000000?logo=threedotjs&logoColor=white)
+![Groq](https://img.shields.io/badge/AI-Groq-F55036)
+![Blender](https://img.shields.io/badge/Blender-5.2-F5792A?logo=blender&logoColor=white)
+
+<img src="docs/images/dashboard.png" alt="SAKI dashboard: the 3D avatar standing on a glowing ring, surrounded by chat, memory and status panels" width="100%">
+
+</div>
+
+---
+
+## What SAKI can do
+
+| | |
 |---|---|
-| 1 - Core AI (Groq chat, terminal) | ✅ |
-| 2 - Conversation persistence | ✅ |
-| 3 - Intelligent long-term memory | ✅ |
-| 4 - Browser bridge (FastAPI + WebSocket) and voice | ✅ |
-| 5 - Dashboard UI | ✅ |
-| 6 - Living 3D avatar (rig, blinking, real mouth) | ✅ |
-| 7 - Cleanup (pinned deps, logs, settings, docs) | ✅ |
-| Next - proactive features, smart home | ⏳ |
+| 🧠 **Remembers you** | Learns facts from your conversations (goals, preferences, projects) and uses them in later chats, across days. |
+| 🗣️ **Talks and listens** | Hold the mic button and speak; SAKI answers out loud, streaming her voice so she starts talking within seconds. |
+| 🧍 **Feels alive** | A rigged 3D avatar that breathes, looks around, leans in while you talk, tilts her head while thinking and nods as she speaks. |
+| 😊 **Real facial animation** | She blinks, and her mouth is real geometry with teeth and a tongue, opening with the loudness of her voice. |
+| 🖥️ **A proper dashboard** | Chat with markdown, memory browser, saved conversations, live system status, settings and error logs, in dark or light mode, on desktop, tablet or phone. |
+| 🔒 **Private by design** | Runs locally; memories stay on your computer; API keys never reach the browser. |
 
-Full details: [`PROJECT_STATE.md`](PROJECT_STATE.md).
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/face-smile.png" width="300" alt="SAKI smiling"><br><sub>Idle: the original painted smile</sub></td>
+    <td align="center"><img src="docs/images/face-talking.png" width="300" alt="SAKI talking with an open mouth"><br><sub>Talking: real 3D mouth, teeth and tongue</sub></td>
+  </tr>
+</table>
+</div>
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    U([You]) -->|type or speak| UI[React dashboard<br/>+ 3D avatar]
+    UI <-->|WebSocket| API[FastAPI server]
+    API --> CORE[SAKI core<br/>chat · memory · history]
+    CORE --> LLM[Groq LLM]
+    CORE <--> MEM[(Long-term memory<br/>JSON)]
+    API --> TTS[Fish Audio<br/>text-to-speech]
+    API --> STT[Groq Whisper<br/>speech-to-text]
+```
+
+1. You type or hold the mic; recordings are transcribed by **Whisper**.
+2. SAKI pulls relevant **memories**, asks the **LLM**, and replies immediately.
+3. In the background she **extracts new facts** to remember and **streams her voice**, while the avatar reacts to every state: listening, thinking, speaking.
+
+The same Python core also powers a **terminal version** (`python src\main.py`).
+
+---
 
 ## Quick start
+
+**Requirements:** Windows, Python 3.10, Node.js 18+, a [Groq](https://console.groq.com) API key (and a [Fish Audio](https://fish.audio) key for her voice).
 
 ```powershell
 pip install -r requirements.txt
 cd frontend; npm install; cd ..
-copy .env.example .env        # then add your API keys
-python src\api_server.py      # window 1: backend
-npm --prefix frontend run dev # window 2: open http://localhost:5173
+copy .env.example .env          # add your API keys to .env
 ```
 
-Prefer the terminal? `python src\main.py` still works on its own.
+Then run, in two terminals:
 
-## Tech Stack
-- **Backend**: Python 3.10, FastAPI + WebSocket, JSON storage
-- **AI**: Groq (`openai/gpt-oss-20b` chat, Whisper speech-to-text)
-- **Voice output**: Fish Audio
-- **Frontend**: React 18, TypeScript, Vite, Three.js / React Three Fiber
-- **3D tooling**: Blender 5.2 scripts in `tools/blender/` (rig, mouth, face landmarks)
+```powershell
+python src\api_server.py        # backend  → http://127.0.0.1:8000
+npm --prefix frontend run dev   # frontend → open http://localhost:5173
+```
 
-## Documentation
-- [`PROJECT_STATE.md`](PROJECT_STATE.md) - architecture, features, how it fits together
-- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) - when something doesn't work
-- [`IMPORTANT_USAGE_NOTES.md`](IMPORTANT_USAGE_NOTES.md) - terminal app memory tips
-- `docs/` - learning notes and stage summaries
+Something not working? See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
+
+---
+
+## Tech stack
+
+| Layer | Technologies |
+|---|---|
+| **AI** | Groq `openai/gpt-oss-20b` (chat + memory extraction), Groq Whisper (speech-to-text) |
+| **Voice** | Fish Audio text-to-speech, streamed as MP3 pieces; Web Audio loudness metering |
+| **Backend** | Python 3.10, FastAPI, WebSockets, JSON storage with backups |
+| **Frontend** | React 18, TypeScript, Vite, Three.js / React Three Fiber, react-markdown, lucide icons |
+| **3D pipeline** | Headless Blender 5.2 scripts: rig + weights, mouth cut with teeth/tongue, face landmark scanning |
+
+---
+
+## Project structure
+
+```
+S.A.K.I/
+├── src/                  Python backend (api_server, saki_core, memory, voice, terminal app)
+├── frontend/             React dashboard + 3D avatar
+│   └── public/models/    saki.glb (original) · saki_rigged.glb (rigged, with mouth)
+├── tools/blender/        rig_saki.py · face_landmarks.py
+└── docs/                 troubleshooting, integration report, learning notes
+```
+
+---
+
+## Roadmap
+
+- [x] Core AI chat (terminal)
+- [x] Conversation persistence
+- [x] Intelligent long-term memory
+- [x] Browser bridge (FastAPI + WebSocket) and voice in/out
+- [x] Dashboard UI
+- [x] Living 3D avatar: rig, blinking, real mouth
+- [x] Cleanup: pinned dependencies, settings and error-log panels
+- [ ] Proactive features: reminders and check-ins
+- [ ] Smarter memory search (meaning, not just keywords)
+- [ ] Smart home integration
+
+Details and design decisions: [`PROJECT_STATE.md`](PROJECT_STATE.md) · [`docs/INTEGRATION_FINAL_REPORT.md`](docs/INTEGRATION_FINAL_REPORT.md)
+
+---
+
+<div align="center">
+<sub>✦ SAKI · always here for you ✦</sub>
+</div>
