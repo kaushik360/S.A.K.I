@@ -5,7 +5,10 @@ import type {
   ChatMessage,
   ClientMessage,
   ConnectionStatus,
+  MemoryItem,
+  MemoryStats,
   SakiState,
+  SavedConversation,
   ServerMessage,
 } from '../types/chat'
 
@@ -23,6 +26,7 @@ import type {
  *  - tracks what SAKI is doing: transcribing / thinking / speaking
  *    (the avatar will use these later)
  *  - voice: plays spoken replies, sends microphone recordings
+ *  - long-term memory (stats, list, delete) and saved conversations
  */
 export function useSakiSocket() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -32,6 +36,9 @@ export function useSakiSocket() {
   const [voiceEnabled, setVoiceEnabled] = useState(false)
   const [voiceAvailable, setVoiceAvailable] = useState(false)
   const [sttAvailable, setSttAvailable] = useState(false)
+  const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null)
+  const [memories, setMemories] = useState<MemoryItem[]>([])
+  const [conversations, setConversations] = useState<SavedConversation[]>([])
 
   // useRef = a box that keeps a value between renders WITHOUT causing a
   // re-render when it changes. Perfect for the socket, the audio player,
@@ -94,6 +101,10 @@ export function useSakiSocket() {
               addMessage('notice', 'Reconnected. SAKI started a fresh conversation (long-term memories are kept).')
             }
             hadSession = true
+            // Fill the Memory / Conversations panels with real data.
+            for (const type of ['get_memory_stats', 'list_memories', 'list_conversations'] as const) {
+              ws.send(JSON.stringify({ type } satisfies ClientMessage))
+            }
             // The new server session starts with voice off: re-apply the choice.
             if (voiceEnabledRef.current && msg.voice_available) {
               ws.send(JSON.stringify({ type: 'set_voice', enabled: true } satisfies ClientMessage))
@@ -124,6 +135,32 @@ export function useSakiSocket() {
             break
           case 'memory_update':
             addMessage('notice', `💾 SAKI saved ${msg.stored} new ${msg.stored === 1 ? 'memory' : 'memories'}`)
+            for (const type of ['get_memory_stats', 'list_memories'] as const) {
+              ws.send(JSON.stringify({ type } satisfies ClientMessage))
+            }
+            break
+          case 'memory_stats':
+            setMemoryStats({ total: msg.total, by_category: msg.by_category, newest: msg.newest })
+            break
+          case 'memories':
+            setMemories(msg.items)
+            break
+          case 'memory_deleted':
+            setMemories(prev => prev.filter(m => m.id !== msg.id))
+            break
+          case 'conversations':
+            setConversations(msg.items)
+            break
+          case 'conversation_saved':
+            addMessage('notice', `💾 Conversation saved (${msg.filename})`)
+            ws.send(JSON.stringify({ type: 'list_conversations' } satisfies ClientMessage))
+            break
+          case 'conversation_loaded':
+            player.stop()
+            setMessages([
+              ...msg.messages.map(m => ({ id: nextId.current++, role: m.role, text: m.content })),
+              { id: nextId.current++, role: 'notice' as const, text: `Loaded ${msg.filename}. SAKI remembers this conversation now.` },
+            ])
             break
           case 'error':
             addMessage('error', msg.message)
@@ -218,13 +255,43 @@ export function useSakiSocket() {
     if (!send({ type: 'clear' })) setMessages([])
   }
 
+  /** Re-read memory numbers + list from the server. */
+  const refreshMemories = () => {
+    send({ type: 'get_memory_stats' })
+    send({ type: 'list_memories' })
+  }
+
+  /** Delete one long-term memory (the UI asks for confirmation first). */
+  const deleteMemory = (id: string) => send({ type: 'delete_memory', id })
+
+  const refreshConversations = () => send({ type: 'list_conversations' })
+
+  /** Save the current conversation to data/conversations/ on the server. */
+  const saveConversation = (title?: string) =>
+    send({ type: 'save_conversation', ...(title?.trim() ? { title: title.trim() } : {}) })
+
+  /** Replace the current conversation with a saved one. */
+  const loadConversation = (filename: string) => send({ type: 'load_conversation', filename })
+
+  /**
+   * Start a brand-new session: close the connection; the hook reconnects
+   * automatically and the server creates a fresh session (memories are kept).
+   */
+  const resetSession = () => {
+    player.stop()
+    setMessages([])
+    wsRef.current?.close()
+  }
+
   /** Loudness of SAKI's voice right now (0..1), for avatar animation. */
   const getSpeechLevel = useCallback(() => player.getLevel(), [player])
 
   return {
     messages, status, sakiState, speaking,
     voiceEnabled, voiceAvailable, sttAvailable,
+    memoryStats, memories, conversations,
     sendMessage, sendAudio, setVoice, stopSpeaking, clearChat,
-    getSpeechLevel,
+    refreshMemories, deleteMemory, refreshConversations, saveConversation, loadConversation,
+    resetSession, getSpeechLevel,
   }
 }

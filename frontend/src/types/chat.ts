@@ -15,6 +15,35 @@ export type ServerMessage =
   | { type: 'cleared' }
   | { type: 'pong' }
   | { type: 'error'; message: string }
+  | ({ type: 'memory_stats' } & MemoryStats)
+  | { type: 'memories'; items: MemoryItem[] }
+  | { type: 'memory_deleted'; id: string }
+  | { type: 'conversations'; items: SavedConversation[] }
+  | { type: 'conversation_saved'; filename: string }
+  | { type: 'conversation_loaded'; filename: string; messages: { role: 'user' | 'assistant'; content: string }[] }
+
+/** Long-term memory numbers (Memory Overview card). */
+export interface MemoryStats {
+  total: number
+  by_category: Record<string, number>
+  newest: string | null       // ISO date of the newest memory
+}
+
+/** One long-term memory (Memory panel). */
+export interface MemoryItem {
+  id: string
+  content: string
+  category: string
+  created_at: string
+}
+
+/** One saved conversation file (Conversations panel). */
+export interface SavedConversation {
+  filename: string
+  title: string
+  timestamp: string           // "YYYYMMDD_HHMMSS"
+  message_count: number
+}
 
 /**
  * Messages the browser sends to the server (JSON text frames).
@@ -26,6 +55,12 @@ export type ClientMessage =
   | { type: 'stop_speech' }
   | { type: 'clear' }
   | { type: 'ping' }
+  | { type: 'get_memory_stats' }
+  | { type: 'list_memories' }
+  | { type: 'delete_memory'; id: string }
+  | { type: 'list_conversations' }
+  | { type: 'save_conversation'; title?: string }
+  | { type: 'load_conversation'; filename: string }
 
 /** What the server is doing right now (the avatar will react to this later). */
 export type SakiState = 'idle' | 'transcribing' | 'thinking'

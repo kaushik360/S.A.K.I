@@ -1,0 +1,37 @@
+import { createContext, useContext } from 'react'
+import type { useSakiSocket } from '../../hooks/useSakiSocket'
+import type { VoiceRecorder } from '../../hooks/useVoiceRecorder'
+
+/** The panels a sidebar item can open. */
+export type ViewId = 'chat' | 'voiceOut' | 'voiceIn' | 'memory' | 'conversations' | 'overview'
+
+export type Theme = 'dark' | 'light'
+
+/**
+ * Everything the dashboard panels need, shared through React "context" so
+ * App.tsx doesn't have to pass dozens of props down through every component.
+ */
+export interface AppState {
+  saki: ReturnType<typeof useSakiSocket>
+  recorder: VoiceRecorder
+  modelLoaded: boolean
+  theme: Theme
+  setTheme: (t: Theme) => void
+  showGrid: boolean
+  setShowGrid: (v: boolean) => void
+  orbit: boolean
+  setOrbit: (v: boolean) => void
+  showDebug: boolean
+  setShowDebug: (v: boolean) => void
+  activeView: ViewId | null
+  setActiveView: (v: ViewId | null) => void
+  compact: boolean               // right column hidden (narrower screens)
+}
+
+export const AppContext = createContext<AppState | null>(null)
+
+export function useApp(): AppState {
+  const ctx = useContext(AppContext)
+  if (!ctx) throw new Error('useApp must be used inside <AppContext.Provider>')
+  return ctx
+}

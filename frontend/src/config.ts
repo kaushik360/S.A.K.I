@@ -24,7 +24,7 @@ export const CONFIG = {
   // Model framing
   FRAMING: {
     // What portion of the model to show (0 = feet, 0.5 = waist, 1 = head only)
-    BOTTOM_CROP: 0.3, // Show from upper legs up
+    BOTTOM_CROP: 0, // Full body, standing on the glowing floor ring (was 0.3: from the upper legs up)
     // Padding factor (1.2 = 20% padding around model)
     PADDING: 1.2,
   },
@@ -34,14 +34,6 @@ export const CONFIG = {
     ORBIT_ENABLED_DEFAULT: false, // OrbitControls off by default
   },
 
-  // Screen space taken by the chat panel, so the avatar can be centred in
-  // the free area. Keep in sync with .chat-panel in src/styles/chat.css.
-  LAYOUT: {
-    PANEL_SPACE_PX: 380,        // wide screens: panel width 360 + 20 margin, on the left
-    NARROW_BREAKPOINT_PX: 700,  // at or below this width the panel docks at the bottom
-    NARROW_PANEL_HEIGHT: 0.45,  // ...and takes 45% of the height (plus a 12px margin)
-  },
-
   // Avatar behaviour
   AVATAR: {
     // Soft coloured light on SAKI's face: green = listening to you,
@@ -49,6 +41,9 @@ export const CONFIG = {
     MOOD_LIGHT: true,
     // 1 = default subtle glow; 0.5 = fainter; 2 = stronger.
     MOOD_LIGHT_STRENGTH: 1,
+    // Blinking eyes (shader) + mouth that opens while she speaks (a real
+    // mouth in saki_rigged.glb; see components/faceOverlay.ts). false = off.
+    FACE_ANIMATION: true,
   },
 
   // Python backend (src/api_server.py)

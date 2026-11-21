@@ -27,6 +27,12 @@ MESSAGE FORMAT
         {"type": "stop_speech"}                 stop the current spoken reply
         {"type": "clear"}                       start a fresh conversation
         {"type": "ping"}                        connection check
+        {"type": "get_memory_stats"}            -> memory_stats
+        {"type": "list_memories"}               -> memories
+        {"type": "delete_memory", "id": "..."}  -> memory_deleted (+ memory_stats)
+        {"type": "list_conversations"}          -> conversations
+        {"type": "save_conversation", "title": "optional"}   -> conversation_saved
+        {"type": "load_conversation", "filename": "...json"} -> conversation_loaded
     Server -> browser:
         {"type": "connected", "session_id": "ab12cd34",
          "voice_available": true, "stt_available": true}
@@ -41,6 +47,13 @@ MESSAGE FORMAT
                                                 only if new memories were saved
         {"type": "cleared"}
         {"type": "pong"}
+        {"type": "memory_stats", "total": 12, "by_category": {"goals": 3, ...},
+         "newest": "2026-11-20T21:47:00"}
+        {"type": "memories", "items": [{"id", "content", "category", "created_at"}, ...]}
+        {"type": "memory_deleted", "id": "..."}
+        {"type": "conversations", "items": [{"filename", "title", "timestamp", "message_count"}]}
+        {"type": "conversation_saved", "filename": "..."}
+        {"type": "conversation_loaded", "filename": "...", "messages": [{"role", "content"}]}
         {"type": "error", "message": "..."}
 """
 
@@ -297,6 +310,12 @@ async def chat_socket(ws: WebSocket):
             run_in_background(final_extraction())
 
 
+async def send_memory_stats(ws: WebSocket, session: SakiSession):
+    stats = session.memory_stats()
+    await send(ws, "memory_stats", total=stats["total_memories"],
+               by_category=stats["by_category"], newest=stats["newest"])
+
+
 async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: dict):
     """
     Route one incoming JSON message by its "type".
@@ -326,6 +345,63 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
 
     elif msg_type == "stop_speech":
         conn["speaking_id"] = None
+
+    # --- Memory panel ---------------------------------------------------
+    elif msg_type == "get_memory_stats":
+        await send_memory_stats(ws, session)
+
+    elif msg_type == "list_memories":
+        items = [
+            {"id": m["id"], "content": m["content"], "category": m["category"],
+             "created_at": m["created_at"]}
+            for m in session.list_memories()
+        ]
+        items.sort(key=lambda m: m["created_at"], reverse=True)   # newest first
+        await send(ws, "memories", items=items)
+
+    elif msg_type == "delete_memory":
+        memory_id = msg.get("id")
+        if not isinstance(memory_id, str) or not memory_id:
+            await send(ws, "error", message="'id' must be a memory id")
+            return
+        # Writes the memory file, so it waits for any running extraction.
+        async with app.state.memory_lock:
+            deleted = await asyncio.to_thread(session.delete_memory, memory_id)
+        if deleted:
+            await send(ws, "memory_deleted", id=memory_id)
+            await send_memory_stats(ws, session)
+        else:
+            await send(ws, "error", message="That memory no longer exists")
+
+    # --- Saved conversations ----------------------------------------------
+    elif msg_type == "list_conversations":
+        items = await asyncio.to_thread(session.list_conversations)
+        await send(ws, "conversations", items=items)
+
+    elif msg_type == "save_conversation":
+        title = msg.get("title")
+        if title is not None and (not isinstance(title, str) or len(title) > 80):
+            await send(ws, "error", message="Title must be text, at most 80 characters")
+            return
+        filename = await asyncio.to_thread(session.save_conversation, (title or "").strip() or None)
+        if filename is None:
+            await send(ws, "error", message="Nothing to save yet - say something first")
+        else:
+            await send(ws, "conversation_saved", filename=filename)
+
+    elif msg_type == "load_conversation":
+        filename = msg.get("filename")
+        try:
+            # SakiSession rejects names like "..\\secret.json" (path traversal).
+            await asyncio.to_thread(session.load_conversation, filename if isinstance(filename, str) else "")
+        except (ValueError, OSError, KeyError) as e:
+            print(f"⚠️  Couldn't load conversation {filename!r}: {e}")
+            await send(ws, "error", message="Couldn't load that conversation")
+            return
+        conn["speaking_id"] = None
+        messages = [{"role": m["role"], "content": m["content"]}
+                    for m in session.history if m.get("role") in ("user", "assistant")]
+        await send(ws, "conversation_loaded", filename=filename, messages=messages)
 
     elif msg_type == "user_message":
         text = msg.get("text")

@@ -1,93 +1,137 @@
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import AvatarScene from './components/AvatarScene'
 import ModelDebugPanel from './components/ModelDebugPanel'
 import ErrorBoundary from './components/ErrorBoundary'
-import ChatPanel from './components/Panels/ChatPanel'
+import type { Insets } from './components/CameraLayout'
+import { AppContext, type AppState, type Theme, type ViewId } from './components/ui/appContext'
+import { Brand, StatusBar, ThemeSwitch } from './components/ui/Chrome'
+import { Sidebar } from './components/ui/Sidebar'
+import { SidePanel } from './components/ui/SidePanel'
+import { RightColumn } from './components/ui/RightColumn'
+import { InputBar } from './components/ui/InputBar'
 import { useSakiSocket } from './hooks/useSakiSocket'
 import { useVoiceRecorder } from './hooks/useVoiceRecorder'
+import { useMediaQuery } from './hooks/useMediaQuery'
 import { isTypingTarget } from './utils/keyboard'
+import { CONFIG } from './config'
+import './styles/app.css'
+
+// Panel sizes; keep in sync with the CSS variables in styles/app.css
+// (on screens up to 1180px the sidebar and panel are narrower).
+const EDGE = 24, GAP = 16, RIGHT = 340, TOP = 104, BOTTOM = 130
+const SIDEBAR = { wide: 280, compact: 240 }
+const PANEL = { wide: 360, compact: 320 }
+
+/** Remember small per-browser preferences (theme, grid). Never required to work. */
+function stored<T extends string>(key: string, fallback: T): T {
+  try { return (localStorage.getItem(key) as T) || fallback } catch { return fallback }
+}
+function store(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { /* private mode etc. */ }
+}
 
 function App() {
-  const [showDebug, setShowDebug] = useState(false)
-
-  // Connection to the Python backend. It lives here in App (not inside
-  // ChatPanel) so the avatar can also react to sakiState in a later phase.
+  // Connection to the Python backend (chat, voice, memory, conversations).
   const saki = useSakiSocket()
-
-  // Microphone recorder: used by the chat panel's 🎤 button, and watched by
-  // the avatar so she reacts while you talk.
+  // Microphone recorder: used by the 🎤 buttons, and watched by the avatar
+  // so she reacts while you talk.
   const recorder = useVoiceRecorder()
 
-  // Toggle debug panel with 'D' key.
-  // useEffect (not useState) is the correct place for listeners: React
-  // calls the returned function to remove the listener on unmount.
+  const [theme, setThemeState] = useState<Theme>(() => stored<Theme>('saki-theme', 'dark'))
+  const [showGrid, setShowGridState] = useState(() => stored('saki-grid', 'on') === 'on')
+  const [orbit, setOrbit] = useState<boolean>(CONFIG.CONTROLS.ORBIT_ENABLED_DEFAULT)
+  const [showDebug, setShowDebug] = useState(false)
+  const [activeView, setActiveView] = useState<ViewId | null>('chat')
+  const [modelLoaded, setModelLoaded] = useState(false)
+  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
+
+  const compact = useMediaQuery('(max-width: 1180px)')   // right column hidden
+  const phone = useMediaQuery('(max-width: 760px)')
+
+  const setTheme = (t: Theme) => { setThemeState(t); store('saki-theme', t) }
+  const setShowGrid = (v: boolean) => { setShowGridState(v); store('saki-grid', v ? 'on' : 'off') }
+
+  // The CSS colours follow <html data-theme="dark|light">.
+  useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
+
   useEffect(() => {
-    const handleKeyPress = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return  // typing in the chat, not a shortcut
-      if (e.key === 'd' || e.key === 'D') {
-        setShowDebug(prev => !prev)
-      }
-    }
-    window.addEventListener('keydown', handleKeyPress)
-    return () => window.removeEventListener('keydown', handleKeyPress)
+    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
   }, [])
 
+  // The "Overview" panel only exists when the right column is hidden.
+  useEffect(() => { if (!compact && activeView === 'overview') setActiveView(null) }, [compact, activeView])
+
+  // Keyboard shortcuts (ignored while typing): D = model info, O = orbit camera.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.key === 'd' || e.key === 'D') setShowDebug(v => !v)
+      if (e.key === 'o' || e.key === 'O') setOrbit(v => !v)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // How much of the screen the dashboard covers on each side, so the 3D
+  // scene can centre SAKI in the free space (CameraLayout), and the message
+  // bar can sit in the middle of it.
+  const insets: Insets = useMemo(() => {
+    if (phone) {
+      return { left: 0, right: 0, top: 70, bottom: activeView ? size.h * 0.46 + 190 : 190 }
+    }
+    const layout = compact ? 'compact' : 'wide'
+    const left = EDGE + SIDEBAR[layout] + (activeView ? GAP + PANEL[layout] : 0) + GAP
+    const right = compact ? EDGE : EDGE + RIGHT + GAP
+    return { left, right, top: TOP, bottom: BOTTOM }
+  }, [phone, compact, activeView, size.h])
+
+  const freeCenter = insets.left + (size.w - insets.left - insets.right) / 2
+  const inputStyle = phone ? undefined : ({
+    '--input-left': `${freeCenter}px`,
+    '--input-max': `${Math.max(320, size.w - insets.left - insets.right - 32)}px`,
+  } as React.CSSProperties)
+
+  const onModelLoaded = useCallback(() => setModelLoaded(true), [])
+
+  const appState: AppState = {
+    saki, recorder, modelLoaded,
+    theme, setTheme, showGrid, setShowGrid, orbit, setOrbit, showDebug, setShowDebug,
+    activeView, setActiveView, compact,
+  }
+
   return (
-    <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
+    <AppContext.Provider value={appState}>
       <ErrorBoundary>
-        <Suspense fallback={
-          <div style={{
-            width: '100%',
-            height: '100%',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: 'white',
-            fontSize: '24px',
-            background: 'linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)'
-          }}>
-            Loading SAKI...
-          </div>
-        }>
-          <AvatarScene signals={{
-            sakiState: saki.sakiState,
-            speaking: saki.speaking,
-            getSpeechLevel: saki.getSpeechLevel,
-            listening: recorder.recording,
-            getListenLevel: recorder.getLevel,
-          }} />
+        <Suspense fallback={<div className="empty" style={{ position: 'fixed', inset: 0, display: 'grid', placeItems: 'center' }}>Loading SAKI…</div>}>
+          <AvatarScene
+            signals={{
+              sakiState: saki.sakiState,
+              speaking: saki.speaking,
+              getSpeechLevel: saki.getSpeechLevel,
+              listening: recorder.recording,
+              getListenLevel: recorder.getLevel,
+            }}
+            isDark={theme === 'dark'}
+            showGrid={showGrid}
+            orbit={orbit}
+            insets={insets}
+            onModelLoaded={onModelLoaded}
+          />
         </Suspense>
       </ErrorBoundary>
-      
+
+      <Brand />
+      <ThemeSwitch />
+      <Sidebar />
+      <SidePanel />
+      {!compact && <RightColumn />}
+      <div style={inputStyle}><InputBar /></div>
+      <StatusBar />
+
       {showDebug && <ModelDebugPanel />}
-
-      <ChatPanel
-        messages={saki.messages}
-        status={saki.status}
-        sakiState={saki.sakiState}
-        speaking={saki.speaking}
-        voiceEnabled={saki.voiceEnabled}
-        voiceAvailable={saki.voiceAvailable}
-        sttAvailable={saki.sttAvailable}
-        recorder={recorder}
-        onSend={saki.sendMessage}
-        onSendAudio={saki.sendAudio}
-        onToggleVoice={saki.setVoice}
-        onStopSpeaking={saki.stopSpeaking}
-        onClear={saki.clearChat}
-      />
-
-      <div style={{
-        position: 'absolute',
-        bottom: '20px',
-        right: '20px',
-        color: 'rgba(255,255,255,0.5)',
-        fontSize: '12px',
-        fontFamily: 'monospace'
-      }}>
-        Press D for debug · Press O for orbit controls
-      </div>
-    </div>
+    </AppContext.Provider>
   )
 }
 

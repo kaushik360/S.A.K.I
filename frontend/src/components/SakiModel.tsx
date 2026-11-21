@@ -4,16 +4,19 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { CONFIG } from '../config'
 import { AvatarMotion, findRig } from './avatarMotion'
+import { FaceAnimator } from './faceOverlay'
 import type { AvatarSignals } from '../types/avatar'
 
 interface SakiModelProps {
   signals: AvatarSignals
+  onLoaded?: () => void          // tells the dashboard "3D Environment: Active"
 }
 
-function ModelContent({ signals }: SakiModelProps) {
+function ModelContent({ signals, onLoaded }: SakiModelProps) {
   const { camera } = useThree()
   const modelRef = useRef<THREE.Group>(null)
   const motionRef = useRef<AvatarMotion | null>(null)
+  const faceRef = useRef<FaceAnimator | null>(null)
 
   // useFrame runs ~60 times a second; reading signals through a ref means
   // it always sees the latest values without re-creating anything.
@@ -114,21 +117,27 @@ function ModelContent({ signals }: SakiModelProps) {
       motionRef.current = null
       console.warn('Model has no rig (head/neck/chest/spine bones): avatar will stay still')
     }
-  }, [gltf, camera])
+
+    // Step 6: blinking eyes + talking mouth (see faceOverlay.ts).
+    faceRef.current = CONFIG.AVATAR.FACE_ANIMATION ? new FaceAnimator(model) : null
+    onLoaded?.()
+  }, [gltf, camera])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Every frame: compute the next pose. dt is capped so a background tab
   // coming back doesn't cause a jump.
   useFrame((state, delta) => {
-    motionRef.current?.update(state.clock.elapsedTime, Math.min(delta, 0.1), signalsRef.current)
+    const dt = Math.min(delta, 0.1)
+    motionRef.current?.update(state.clock.elapsedTime, dt, signalsRef.current)
+    faceRef.current?.update(state.clock.elapsedTime, dt, signalsRef.current)
   })
 
   return <primitive ref={modelRef} object={gltf.scene} />
 }
 
-function SakiModel({ signals }: SakiModelProps) {
+function SakiModel({ signals, onLoaded }: SakiModelProps) {
   return (
     <Suspense fallback={null}>
-      <ModelContent signals={signals} />
+      <ModelContent signals={signals} onLoaded={onLoaded} />
     </Suspense>
   )
 }

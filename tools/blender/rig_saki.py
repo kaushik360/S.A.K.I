@@ -82,6 +82,225 @@ HAIR_SIDE_X = (0.045, 0.075)
 HAIR_BACK_Y = (0.01, 0.04)
 
 
+# ---------------------------------------------------------------------- #
+# Mouth (a REAL opening in the mesh, instead of a painted-over overlay)
+# ---------------------------------------------------------------------- #
+# The painted smile, measured by tools/blender/face_landmarks.py
+# (converted to Blender coordinates: x, z = height, -y = toward the viewer).
+MOUTH_X, MOUTH_Z = -0.0057, 0.3297          # middle of the smile line
+MOUTH_CURVE = (-0.0104, 15.691)             # z offset = a*dx + b*dx^2 (corners up)
+MOUTH_HALF_WIDTH = 0.0153
+MOUTH_SLIT_HALF = 0.0135     # the cut: a bit shorter than the painted smile
+MOUTH_DROP = 0.008           # lower lip moves down this far at "mouthOpen" = 1
+FACE_FRONT_Y = -0.05         # vertices in front of this are the face surface
+
+
+def smile_z(x):
+    dx = x - MOUTH_X
+    return MOUTH_Z + MOUTH_CURVE[0] * dx + MOUTH_CURVE[1] * dx * dx
+
+
+def add_mouth(mesh_obj):
+    """
+    Give SAKI a real mouth:
+      1. add grid detail around the smile (the mesh there is ~3 mm triangles),
+      2. cut the surface exactly along the painted smile line,
+      3. put a dark mouth interior + tongue behind the cut,
+      4. add a shape key "mouthOpen" that moves the lower lip and chin down.
+    The painted smile's edges become the lips.
+    """
+    me = mesh_obj.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+
+    def around_mouth(co, x_range, z_range):
+        return (abs(co.x - MOUTH_X) < x_range and abs(co.z - smile_z(co.x)) < z_range
+                and co.y < FACE_FRONT_Y)
+
+    # 1. Grid detail: split every edge near the mouth into 4.
+    edges = {e for f in bm.faces if around_mouth(f.calc_center_median(), 0.03, 0.02) for e in f.edges}
+    bmesh.ops.subdivide_edges(bm, edges=list(edges), cuts=3, use_grid_fill=True)
+
+    # 2. Cut along the curved smile. A plane cut is straight, so: temporarily
+    #    "flatten" the smile (shift every vertex by the curve's height), cut
+    #    with a flat plane, then bend everything back.
+    def bend(sign):
+        for v in bm.verts:
+            if abs(v.co.x - MOUTH_X) < 0.04 and v.co.y < FACE_FRONT_Y:
+                v.co.z -= sign * (smile_z(v.co.x) - MOUTH_Z)
+
+    bend(+1)
+    slit_faces = [f for f in bm.faces
+                  if all(abs(v.co.x - MOUTH_X) < MOUTH_SLIT_HALF for v in f.verts)
+                  and abs(f.calc_center_median().z - MOUTH_Z) < 0.004
+                  and f.calc_center_median().y < FACE_FRONT_Y]
+    # (neighbouring faces share edges/corners, so collect each only once)
+    slit_edges = list({e for f in slit_faces for e in f.edges})
+    slit_verts = list({v for f in slit_faces for v in f.verts})
+    cut = bmesh.ops.bisect_plane(bm, geom=slit_faces + slit_edges + slit_verts,
+                                 dist=1e-6, plane_co=(0, 0, MOUTH_Z), plane_no=(0, 0, 1))
+    cut_edges = [g for g in cut["geom_cut"] if isinstance(g, bmesh.types.BMEdge)]
+    bend(-1)
+    # Separate the two sides of the cut: the edges are duplicated, so the
+    # upper and lower lip can move apart.
+    bmesh.ops.split_edges(bm, edges=cut_edges)
+
+    bm.to_mesh(me)
+    bm.free()
+    print(f"MOUTH cut along {len(cut_edges)} edges")
+
+
+TEETH_HALF_WIDTH = 0.0105    # upper teeth span (a bit narrower than the cut)
+TEETH_HEIGHT = 0.0013        # how far the teeth show below the upper lip
+FANG_X = 0.0055              # one small fang, right of centre (viewer's left = -x)
+FANG_LENGTH = 0.0012
+
+
+def add_teeth(bvh):
+    """
+    A thin white strip of upper teeth just behind the upper lip, following the
+    smile's curve, plus one small fang (the "cute anime" look). It hangs from
+    the upper jaw, so the mouthOpen shape key leaves it in place.
+    """
+    bm = bmesh.new()
+    columns = 28
+    top, bottom = [], []
+    for i in range(columns + 1):
+        x = MOUTH_X - TEETH_HALF_WIDTH + 2 * TEETH_HALF_WIDTH * i / columns
+        z = smile_z(x)
+        hit = bvh.ray_cast(Vector((x, -1, z - 0.0002)), Vector((0, 1, 0)))[0]
+        y = (hit.y if hit else -0.078) + 0.0012          # just behind the lip surface
+        top.append(bm.verts.new((x, y, z + 0.0015)))       # hidden behind the upper lip
+        bottom.append(bm.verts.new((x, y, z - TEETH_HEIGHT)))
+    for i in range(columns):
+        bm.faces.new((top[i], top[i + 1], bottom[i + 1], bottom[i]))
+
+    # Fang: a small triangle under the teeth line.
+    fx = MOUTH_X + FANG_X
+    fz = smile_z(fx) - TEETH_HEIGHT
+    hit = bvh.ray_cast(Vector((fx, -1, fz)), Vector((0, 1, 0)))[0]
+    fy = (hit.y if hit else -0.078) + 0.0011
+    a = bm.verts.new((fx - 0.0008, fy, fz + 0.0002))
+    b = bm.verts.new((fx + 0.0008, fy, fz + 0.0002))
+    tip = bm.verts.new((fx + 0.0001, fy, fz - FANG_LENGTH))
+    bm.faces.new((a, b, tip))
+
+    # Faces must point toward the viewer (-y): the browser hides back sides.
+    bm.normal_update()
+    for f in bm.faces:
+        if f.normal.y > 0:
+            f.normal_flip()
+
+    me = bpy.data.meshes.new("Teeth")
+    me.uv_layers.new(name="UVMap")
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new("Teeth", me)
+    bpy.context.scene.collection.objects.link(ob)
+    mat = bpy.data.materials.new("Teeth")
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.97, 0.96, 0.95, 1)
+    bsdf.inputs["Roughness"].default_value = 0.6
+    mat.diffuse_color = (0.97, 0.96, 0.95, 1)
+    me.materials.append(mat)
+    return ob
+
+
+def add_mouth_interior(mesh_obj):
+    """A dark rounded 'mouth bag' and a tongue, hidden behind the cut."""
+    from mathutils.bvhtree import BVHTree
+    bvh = BVHTree.FromObject(mesh_obj, bpy.context.evaluated_depsgraph_get())
+    surface = bvh.ray_cast(Vector((MOUTH_X, -1, MOUTH_Z)), Vector((0, 1, 0)))[0]
+    surface_y = surface.y if surface else -0.078
+
+    def blob(name, color, radii, center):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=12, radius=1, location=center)
+        ob = bpy.context.active_object
+        ob.name = name
+        ob.scale = radii
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        mat = bpy.data.materials.new(name)
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = (*color, 1)
+        bsdf.inputs["Roughness"].default_value = 1.0
+        mat.diffuse_color = (*color, 1)   # same colour in Blender's quick preview renders
+        ob.data.materials.append(mat)
+        return ob
+
+    def keep_behind_surface(ob, gap=0.0015):
+        """Push the blob back until no part of it pokes out of the face."""
+        worst = 0.0
+        for v in ob.data.vertices:
+            hit = bvh.ray_cast(Vector((v.co.x, -1, v.co.z)), Vector((0, 1, 0)))[0]
+            if hit and hit.y > FACE_FRONT_Y - 0.05:
+                worst = max(worst, hit.y + gap - v.co.y)
+        if worst > 0:
+            for v in ob.data.vertices:
+                v.co.y += worst
+
+    # A big backdrop behind the whole cut. Where it doesn't reach, you look
+    # straight through the (hollow) head to the background - smaller versions
+    # left light "fangs" at the upturned corners of the smile.
+    # Warm deep red (anime style) rather than black.
+    bag = blob("MouthInside", (0.30, 0.04, 0.06), (0.024, 0.008, 0.017),
+               (MOUTH_X, surface_y + 0.010, MOUTH_Z - 0.002))
+    # Pink tongue, forward enough to show at the bottom of the opening.
+    tongue = blob("Tongue", (0.90, 0.38, 0.42), (0.0095, 0.0045, 0.0042),
+                  (MOUTH_X, surface_y + 0.0048, MOUTH_Z - 0.0072))
+    keep_behind_surface(bag)
+    keep_behind_surface(tongue)
+    teeth = add_teeth(bvh)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in (bag, tongue, teeth, mesh_obj):
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = mesh_obj
+    bpy.ops.object.join()
+
+
+def add_mouth_shape_key(mesh_obj):
+    """Shape key 'mouthOpen': lower lip + chin drop (and tuck back a little); upper lip lifts slightly."""
+    me = mesh_obj.data
+    mesh_obj.shape_key_add(name="Basis", from_mix=False)
+    key = mesh_obj.shape_key_add(name="mouthOpen", from_mix=False)
+
+    # Which side of the cut is each vertex on? For vertices ON the cut, look
+    # at the faces around them (after the split, each copy belongs to one side).
+    side = {}
+    for poly in me.polygons:
+        c = poly.center
+        below = c.z < smile_z(c.x)
+        for vi in poly.vertices:
+            side.setdefault(vi, []).append(below)
+
+    # The teeth belong to the upper jaw: they never move.
+    teeth_slot = next((i for i, m in enumerate(me.materials) if m and m.name.startswith("Teeth")), None)
+    teeth_verts = {vi for p in me.polygons if p.material_index == teeth_slot for vi in p.vertices}
+
+    moved = 0
+    for v in me.vertices:
+        co = v.co
+        if v.index in teeth_verts:
+            continue
+        if co.y > FACE_FRONT_Y or abs(co.x - MOUTH_X) > MOUTH_HALF_WIDTH * 1.6:
+            continue
+        dx = co.x - MOUTH_X
+        lateral = max(0.0, 1 - (dx / (MOUTH_HALF_WIDTH * 1.15)) ** 2) ** 2
+        dz = co.z - smile_z(co.x)
+        faces_below = side.get(v.index, [dz < 0])
+        below = (sum(faces_below) / len(faces_below)) > 0.5 if abs(dz) < 1e-5 else dz < 0
+        if below:
+            w = lateral * float(1 - smoothstep(0, 0.016, -dz))
+            key.data[v.index].co = co + Vector((0, 0.1 * MOUTH_DROP * w, -MOUTH_DROP * w))
+        else:
+            w = lateral * float(1 - smoothstep(0, 0.003, dz))
+            key.data[v.index].co = co + Vector((0, 0, 0.12 * MOUTH_DROP * w))
+        moved += w > 0.001
+    print(f"MOUTH shape key moves {moved} vertices")
+
+
 def smoothstep(edge0, edge1, x):
     t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
     return t * t * (3 - 2 * t)
@@ -187,6 +406,30 @@ def skin_mesh(mesh_obj, arm_obj, weights):
     mod.object = arm_obj
 
 
+def render_mouth_previews(mesh_obj, out_dir):
+    """Close-ups of the mouth at 0, 0.5 and 1 open (shape key 'mouthOpen')."""
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.display.shading.color_type = "TEXTURE"
+    scene.display.shading.light = "STUDIO"
+    scene.render.resolution_x = scene.render.resolution_y = 480
+    # The browser doesn't draw the back side of surfaces (glTF default), so
+    # neither should the preview - otherwise the inside of the lips shows.
+    scene.display.shading.show_backface_culling = True
+    cam = bpy.data.objects.new("MouthCam", bpy.data.cameras.new("MouthCam"))
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    cam.data.lens = 50
+    cam.location = (MOUTH_X, -0.28, MOUTH_Z + 0.02)
+    cam.rotation_euler = (Vector((MOUTH_X, 0, MOUTH_Z + 0.01)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+    key = mesh_obj.data.shape_keys.key_blocks["mouthOpen"]
+    for value in (0.0, 0.5, 1.0):
+        key.value = value
+        scene.render.filepath = f"{out_dir}/mouth_{value:.1f}.png"
+        bpy.ops.render.render(write_still=True)
+    key.value = 0.0
+
+
 def render_previews(arm_obj, out_dir):
     """Render the model in a few exaggerated poses to check the deformation."""
     scene = bpy.context.scene
@@ -253,6 +496,10 @@ def main():
         sys.exit("Refusing to overwrite the input model; choose another --output")
 
     mesh_obj = import_model(args.input)
+    add_mouth(mesh_obj)
+    add_mouth_interior(mesh_obj)
+    add_mouth_shape_key(mesh_obj)
+
     co = np.empty(len(mesh_obj.data.vertices) * 3, dtype=np.float32)
     mesh_obj.data.vertices.foreach_get("co", co)
     world = np.array(mesh_obj.matrix_world)
@@ -270,6 +517,7 @@ def main():
                & ((np.abs(x) > HAIR_SIDE_X[1]) | (y > HAIR_BACK_Y[1]))).sum()))
 
     if args.preview:
+        render_mouth_previews(mesh_obj, args.preview)
         render_previews(arm_obj, args.preview)
     export_model(mesh_obj, arm_obj, args.output)
     print("RIG exported:", args.output)
