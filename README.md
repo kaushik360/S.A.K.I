@@ -31,15 +31,6 @@
 | 🖥️ **A proper dashboard** | Chat with markdown, memory browser, saved conversations, live system status, settings and error logs, in dark or light mode, on desktop, tablet or phone. |
 | 🔒 **Private by design** | Runs locally; memories stay on your computer; API keys never reach the browser. |
 
-<div align="center">
-<table>
-  <tr>
-    <td align="center"><img src="docs/images/face-smile.png" width="300" alt="SAKI smiling"><br><sub>Idle: the original painted smile</sub></td>
-    <td align="center"><img src="docs/images/face-talking.png" width="300" alt="SAKI talking with an open mouth"><br><sub>Talking: real 3D mouth, teeth and tongue</sub></td>
-  </tr>
-</table>
-</div>
-
 ---
 
 ## How it works
