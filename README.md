@@ -2,7 +2,7 @@
 
 # ✦ S.A.K.I
 
-### **S**mart **A**I **K**ompanion **I**nterface
+### **S**uperior **A**utonomous **K**nitted **I**ntelligence
 
 *A personal AI companion with long-term memory, a voice, and a living 3D anime avatar.*
 
