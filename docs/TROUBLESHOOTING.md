@@ -1,172 +1,85 @@
-﻿# SAKI TROUBLESHOOTING GUIDE
+﻿# SAKI Troubleshooting
 
-## Connection Issues
+Quick status check (backend + frontend):
 
-### Problem: "WebSocket connection error" or "Not connected to server"
-
-**Solution 1: Verify Backend is Running**
-```powershell
-# Check if backend is responding
-curl http://localhost:8000/health
-```
-Should return: `{\"status\":\"healthy\"...}`
-
-If not running:
-```bash
-cd D:\SAKI
-python src/api_server.py
-```
-
-**Solution 2: Hard Refresh Browser**
-- Press `Ctrl + Shift + R` (Windows)
-- Or `Ctrl + F5`
-- This clears cached JavaScript
-
-**Solution 3: Check Firewall**
-- Windows Firewall may block ports 8000 or 5174
-- Allow Python and Node.js through firewall
-
-**Solution 4: Verify WebSocket URL**
-- Open browser DevTools (F12)
-- Check Console for WebSocket errors
-- URL should be: `ws://localhost:8000/ws`
-
----
-
-## TypeScript Build Errors
-
-### Problem: `npm run build` fails
-
-**Solution:**
-```bash
-cd frontend
-npm install
-npm run build
-```
-
-If errors persist, check:
-- Node.js version: `node --version` (need 18+)
-- Clear cache: `npm cache clean --force`
-
----
-
-## Backend Won't Start
-
-### Problem: `python src/api_server.py` crashes
-
-**Check 1: Python Version**
-```bash
-python --version
-```
-Need Python 3.10+
-
-**Check 2: Dependencies**
-```bash
-pip install -r requirements.txt
-```
-
-**Check 3: API Keys**
-- Check `.env` file exists
-- Verify `GROQ_API_KEY` is set
-- Verify `FISH_API_KEY` is set (for voice)
-
-**Check 4: Port Already in Use**
-```powershell
-# Kill process on port 8000
-Get-Process -Id (Get-NetTCPConnection -LocalPort 8000).OwningProcess | Stop-Process -Force
-```
-
----
-
-## Frontend Won't Start
-
-### Problem: `npm run dev` fails
-
-**Solution 1: Install Dependencies**
-```bash
-cd frontend
-npm install
-```
-
-**Solution 2: Port Already in Use**
-Vite will automatically try another port (5174, 5175, etc.)
-
-**Solution 3: Clear Node Modules**
-```bash
-cd frontend
-rm -r node_modules
-npm install
-```
-
----
-
-## Quick Status Check
-
-Run this anytime:
 ```powershell
 powershell -ExecutionPolicy Bypass -File check_status.ps1
 ```
 
+The dashboard's **Error Logs** panel lists recent server and browser problems, and the
+**Environment** panel shows the backend's settings (API keys only as set / missing).
+
 ---
 
-## Complete Reset
+## The dashboard says "Offline" / can't reach the backend
 
-If nothing works, do a complete restart:
+1. Start the backend from the project root and leave the window open:
+   ```powershell
+   python src\api_server.py
+   ```
+   It should print `SAKI API Server Started on http://127.0.0.1:8000`.
+2. Check it answers: open http://127.0.0.1:8000/health; you should see `{"status":"healthy",...}`.
+3. The page reconnects by itself every few seconds; no reload needed.
+4. Still offline? The page must be served from **http://localhost:5173** (or 127.0.0.1:5173):
+   the backend only accepts connections from that address. Error Logs will show
+   "Rejected a connection from another website" if this is the problem.
+
+## `npm run dev` fails with "Port 5173 is already in use"
+
+Vite is set to *strict port* on purpose (the backend only trusts 5173). Close the other
+Vite window, or find the process using the port:
 
 ```powershell
-# 1. Stop all processes
-Get-Process -Name python | Stop-Process -Force
-Get-Process -Name node | Stop-Process -Force
-
-# 2. Wait 5 seconds
-Start-Sleep -Seconds 5
-
-# 3. Start fresh
-# Terminal 1
-cd D:\SAKI
-python src/api_server.py
-
-# Terminal 2
-cd D:\SAKI\frontend
-npm run dev
-
-# 4. Hard refresh browser (Ctrl+Shift+R)
+Get-Process -Id (Get-NetTCPConnection -LocalPort 5173).OwningProcess
 ```
 
----
+## The backend won't start
 
-## Common Error Messages
+- Python 3.10+: `python --version`
+- Dependencies: `pip install -r requirements.txt`
+- `.env` must contain `GROQ_API_KEY` (the server stops with a clear message if it's missing).
+- Port 8000 in use: stop the other server window, or find it with
+  ```powershell
+  Get-Process -Id (Get-NetTCPConnection -LocalPort 8000).OwningProcess
+  ```
 
-| Error | Cause | Solution |
-|-------|-------|----------|
-| `Connection refused` | Backend not running | Start `python src/api_server.py` |
-| `CORS error` | Wrong origin | Check CORS settings in api_server.py |
-| `Module not found` | Missing dependencies | Run `pip install -r requirements.txt` |
-| `TypeScript error` | Build failed | Run `npm run build` to see errors |
-| `Port in use` | Process already running | Kill old process or use different port |
+## Voice
 
----
+| Symptom | Fix |
+|---|---|
+| "Voice output unavailable" | Add `FISH_API_KEY` (and `FISH_VOICE_ID`) to `.env`, restart the backend |
+| Voice on, but silent | Click anywhere on the page once (browsers block audio until you interact), then send again |
+| SAKI talks for minutes | `VOICE_MAX_CHARS=0` means unlimited; set e.g. `VOICE_MAX_CHARS=600` in `.env` |
+| Mic button does nothing / "Microphone access is blocked" | Allow the microphone from the icon in the address bar. The Claude desktop browser pane blocks microphones: use Chrome or Edge |
+| "No speech detected (too quiet)" | Hold the button while speaking, closer to the mic |
+| "Rate limit reached" | Groq's free tier limit; wait a minute |
 
-## Still Having Issues?
+## The 3D model
 
-1. Check browser console (F12) for JavaScript errors
-2. Check backend terminal for Python errors
-3. Verify `.env` file has correct API keys
-4. Try the CLI mode: `python src/main.py` (should work independently)
-5. Review logs in both terminal windows
+| Symptom | Fix |
+|---|---|
+| Changes to `saki_rigged.glb` don't show | Do a full page reload. Changing only the `#...` part of the address does **not** reload the page |
+| Want the original, unrigged model | In `frontend/src/config.ts` set `MODEL_PATH: '/models/saki.glb'` |
+| Rebuild the rigged model (after changing `tools/blender/rig_saki.py`) | See the command at the top of that file (headless Blender 5.2) |
+| Mood light or face animation unwanted | Environment panel → Display switches (remembered per browser) |
+| Looks choppy in the Claude desktop browser pane | The pane throttles rendering; Chrome/Edge run at full speed |
 
----
+## Frontend build errors
 
-## Success Checklist
+```powershell
+cd frontend
+npm install
+npm run build        # runs tsc, then vite build; shows the exact error
+```
 
-- [ ] Backend shows: `🤖 SAKI API Server Started`
-- [ ] Frontend shows: `Local: http://localhost:5174/`
-- [ ] Browser shows: `● ONLINE` (top right)
-- [ ] Chat input is enabled (not grayed out)
-- [ ] Can type and send messages
+## Complete reset
 
-If all checked ✅ - **SAKI IS WORKING!** 🎉
+```powershell
+# stop both servers (Ctrl+C in their windows), then:
+python src\api_server.py                 # window 1
+npm --prefix frontend run dev            # window 2
+# open http://localhost:5173 and press Ctrl+Shift+R
+```
 
----
-
-**Last Updated:** November 10, 2026
+The terminal app (`python src\main.py`) works independently of the dashboard and is a good
+way to check that the Groq key and memory work.

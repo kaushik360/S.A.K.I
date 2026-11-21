@@ -41,6 +41,8 @@ function App() {
   const [showGrid, setShowGridState] = useState(() => stored('saki-grid', 'on') === 'on')
   const [orbit, setOrbit] = useState<boolean>(CONFIG.CONTROLS.ORBIT_ENABLED_DEFAULT)
   const [showDebug, setShowDebug] = useState(false)
+  const [moodLight, setMoodLightState] = useState(() => stored('saki-mood-light', CONFIG.AVATAR.MOOD_LIGHT ? 'on' : 'off') === 'on')
+  const [faceAnimation, setFaceAnimationState] = useState(() => stored('saki-face', CONFIG.AVATAR.FACE_ANIMATION ? 'on' : 'off') === 'on')
   const [activeView, setActiveView] = useState<ViewId | null>('chat')
   const [modelLoaded, setModelLoaded] = useState(false)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
@@ -50,6 +52,8 @@ function App() {
 
   const setTheme = (t: Theme) => { setThemeState(t); store('saki-theme', t) }
   const setShowGrid = (v: boolean) => { setShowGridState(v); store('saki-grid', v ? 'on' : 'off') }
+  const setMoodLight = (v: boolean) => { setMoodLightState(v); store('saki-mood-light', v ? 'on' : 'off') }
+  const setFaceAnimation = (v: boolean) => { setFaceAnimationState(v); store('saki-face', v ? 'on' : 'off') }
 
   // The CSS colours follow <html data-theme="dark|light">.
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
@@ -98,6 +102,7 @@ function App() {
   const appState: AppState = {
     saki, recorder, modelLoaded,
     theme, setTheme, showGrid, setShowGrid, orbit, setOrbit, showDebug, setShowDebug,
+    moodLight, setMoodLight, faceAnimation, setFaceAnimation,
     activeView, setActiveView, compact,
   }
 
@@ -116,6 +121,8 @@ function App() {
             isDark={theme === 'dark'}
             showGrid={showGrid}
             orbit={orbit}
+            moodLight={moodLight}
+            faceAnimation={faceAnimation}
             insets={insets}
             onModelLoaded={onModelLoaded}
           />

@@ -21,6 +21,37 @@ export type ServerMessage =
   | { type: 'conversations'; items: SavedConversation[] }
   | { type: 'conversation_saved'; filename: string }
   | { type: 'conversation_loaded'; filename: string; messages: { role: 'user' | 'assistant'; content: string }[] }
+  | { type: 'logs'; items: LogEntry[] }
+  | ({ type: 'environment' } & EnvironmentInfo)
+
+/** One entry in the Error Logs panel. */
+export interface LogEntry {
+  time: string                 // ISO time
+  level: 'error' | 'warning' | 'info'
+  source: string               // "chat", "voice output", "connection"...
+  message: string
+  origin?: 'server' | 'browser'
+}
+
+/** The backend's settings (Environment panel). API keys only as set / not set. */
+export interface EnvironmentInfo {
+  ai_model: string
+  chat_max_tokens: number
+  extraction_max_tokens: number
+  max_history: number
+  stt_model: string
+  stt_language: string
+  tts_model: string
+  voice_id_set: boolean
+  voice_max_chars: number
+  keys: Record<string, boolean>
+  voice_output: boolean
+  voice_input: boolean
+  server: string
+  allowed_origins: string[]
+  python: string
+  connections: number
+}
 
 /** Long-term memory numbers (Memory Overview card). */
 export interface MemoryStats {
@@ -61,6 +92,9 @@ export type ClientMessage =
   | { type: 'list_conversations' }
   | { type: 'save_conversation'; title?: string }
   | { type: 'load_conversation'; filename: string }
+  | { type: 'get_logs' }
+  | { type: 'clear_logs' }
+  | { type: 'get_environment' }
 
 /** What the server is doing right now (the avatar will react to this later). */
 export type SakiState = 'idle' | 'transcribing' | 'thinking'

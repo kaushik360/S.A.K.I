@@ -3,7 +3,8 @@ import type { useSakiSocket } from '../../hooks/useSakiSocket'
 import type { VoiceRecorder } from '../../hooks/useVoiceRecorder'
 
 /** The panels a sidebar item can open. */
-export type ViewId = 'chat' | 'voiceOut' | 'voiceIn' | 'memory' | 'conversations' | 'overview'
+export type ViewId =
+  | 'chat' | 'voiceOut' | 'voiceIn' | 'memory' | 'conversations' | 'overview' | 'environment' | 'logs'
 
 export type Theme = 'dark' | 'light'
 
@@ -22,6 +23,10 @@ export interface AppState {
   orbit: boolean
   setOrbit: (v: boolean) => void
   showDebug: boolean
+  moodLight: boolean
+  setMoodLight: (v: boolean) => void
+  faceAnimation: boolean
+  setFaceAnimation: (v: boolean) => void
   setShowDebug: (v: boolean) => void
   activeView: ViewId | null
   setActiveView: (v: ViewId | null) => void

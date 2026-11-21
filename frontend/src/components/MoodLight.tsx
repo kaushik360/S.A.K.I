@@ -6,7 +6,7 @@ import type { AvatarSignals } from '../types/avatar'
 
 // A soft coloured light near SAKI's face that hints at what she's doing.
 // Kept subtle on purpose: it should tint, not recolour her clothes.
-// Turn it off or change its strength in config.ts (CONFIG.AVATAR).
+// Turned on/off in the dashboard (Environment → Display); strength in config.ts.
 const MOODS = {
   idle:      { color: new Color('#ffffff'), intensity: 0 },
   listening: { color: new Color('#4fd1a5'), intensity: 0.9 },  // green: listening to you
@@ -40,8 +40,6 @@ function MoodLight({ signals }: { signals: AvatarSignals }) {
     l.intensity += (target - l.intensity) * k
     l.color.lerp(MOODS[mood].color, k)
   })
-
-  if (!CONFIG.AVATAR.MOOD_LIGHT) return null
 
   // Front-right of the head (the model's head is at ~0.85-1.0 m).
   return <pointLight ref={light} position={[0.45, 1.05, 0.55]} intensity={0} distance={2.5} decay={2} />

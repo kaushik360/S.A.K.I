@@ -10,9 +10,10 @@ import type { AvatarSignals } from '../types/avatar'
 interface SakiModelProps {
   signals: AvatarSignals
   onLoaded?: () => void          // tells the dashboard "3D Environment: Active"
+  faceAnimation?: boolean        // blinking + talking mouth (Environment → Display)
 }
 
-function ModelContent({ signals, onLoaded }: SakiModelProps) {
+function ModelContent({ signals, onLoaded, faceAnimation = true }: SakiModelProps) {
   const { camera } = useThree()
   const modelRef = useRef<THREE.Group>(null)
   const motionRef = useRef<AvatarMotion | null>(null)
@@ -22,6 +23,8 @@ function ModelContent({ signals, onLoaded }: SakiModelProps) {
   // it always sees the latest values without re-creating anything.
   const signalsRef = useRef(signals)
   signalsRef.current = signals
+  const faceOnRef = useRef(faceAnimation)
+  faceOnRef.current = faceAnimation
 
   // Load the GLB model - useGLTF suspends until loaded
   const gltf = useGLTF(CONFIG.MODEL_PATH, true)
@@ -119,7 +122,7 @@ function ModelContent({ signals, onLoaded }: SakiModelProps) {
     }
 
     // Step 6: blinking eyes + talking mouth (see faceOverlay.ts).
-    faceRef.current = CONFIG.AVATAR.FACE_ANIMATION ? new FaceAnimator(model) : null
+    faceRef.current = new FaceAnimator(model)
     onLoaded?.()
   }, [gltf, camera])  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -128,16 +131,17 @@ function ModelContent({ signals, onLoaded }: SakiModelProps) {
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.1)
     motionRef.current?.update(state.clock.elapsedTime, dt, signalsRef.current)
-    faceRef.current?.update(state.clock.elapsedTime, dt, signalsRef.current)
+    if (faceOnRef.current) faceRef.current?.update(state.clock.elapsedTime, dt, signalsRef.current)
+    else faceRef.current?.rest()
   })
 
   return <primitive ref={modelRef} object={gltf.scene} />
 }
 
-function SakiModel({ signals, onLoaded }: SakiModelProps) {
+function SakiModel({ signals, onLoaded, faceAnimation }: SakiModelProps) {
   return (
     <Suspense fallback={null}>
-      <ModelContent signals={signals} onLoaded={onLoaded} />
+      <ModelContent signals={signals} onLoaded={onLoaded} faceAnimation={faceAnimation} />
     </Suspense>
   )
 }

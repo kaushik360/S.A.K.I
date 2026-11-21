@@ -1,11 +1,18 @@
-groq
-python-dotenv
-fish-audio-sdk[utils]
-pygame
-sounddevice
-numpy
-keyboard
-# API server (Stage 4 bridge)
-fastapi
-uvicorn
-websockets
+# Pinned to the versions SAKI is tested with (Python 3.10, Windows).
+# Upgrade deliberately: change a version, reinstall, and re-test.
+
+# AI chat + speech-to-text (Groq)
+groq==1.7.0
+python-dotenv==1.0.0
+
+# Voice: text-to-speech (Fish Audio), playback and microphone (terminal app)
+fish-audio-sdk[utils]==1.4.0
+pygame==2.5.2
+sounddevice==0.4.6
+numpy==1.26.4
+keyboard==0.13.5
+
+# API server (bridge to the React frontend)
+fastapi==0.136.1
+uvicorn==0.44.0
+websockets==16.1.1

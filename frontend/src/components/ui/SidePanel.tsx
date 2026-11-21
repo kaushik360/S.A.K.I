@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
-  Activity, AudioLines, Brain, History, Mic, MessageSquareText, RefreshCw, Square,
-  Trash2, Volume2, X, type LucideIcon,
+  Activity, AudioLines, Brain, History, Mic, MessageSquareText, RefreshCw, Settings, Square,
+  Trash2, TriangleAlert, Volume2, X, type LucideIcon,
 } from 'lucide-react'
 import { useApp, type ViewId } from './appContext'
 import { MemoryOverview, QuickActions, SystemStatus } from './RightColumn'
@@ -15,6 +17,8 @@ const VIEWS: Record<ViewId, { title: string; icon: LucideIcon }> = {
   memory: { title: 'Memory', icon: Brain },
   conversations: { title: 'Conversations', icon: History },
   overview: { title: 'Overview', icon: Activity },
+  environment: { title: 'Environment', icon: Settings },
+  logs: { title: 'Error Logs', icon: TriangleAlert },
 }
 
 /** The panel that slides out next to the sidebar. */
@@ -36,6 +40,8 @@ export function SidePanel() {
       {activeView === 'voiceIn' && <VoiceInputView />}
       {activeView === 'memory' && <MemoryView />}
       {activeView === 'conversations' && <ConversationsView />}
+      {activeView === 'environment' && <EnvironmentView />}
+      {activeView === 'logs' && <LogsView />}
       {activeView === 'overview' && (
         <div className="panel-body"><MemoryOverview /><SystemStatus /><QuickActions /></div>
       )}
@@ -65,8 +71,18 @@ function ChatView() {
         </div>
       )}
       <div className="chat-list">
-        {/* React escapes text automatically, so a reply can never inject HTML. */}
-        {saki.messages.map(m => <div key={m.id} className={`bubble bubble-${m.role}`}>{m.text}</div>)}
+        {/* SAKI's replies are markdown (**bold**, lists, code). react-markdown
+            never renders raw HTML from the text and drops javascript: links,
+            so a reply can't inject anything into the page. */}
+        {saki.messages.map(m => m.role === 'assistant'
+          ? (
+            <div key={m.id} className="bubble bubble-assistant md">
+              <Markdown remarkPlugins={[remarkGfm]} components={{
+                a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+              }}>{m.text}</Markdown>
+            </div>
+          )
+          : <div key={m.id} className={`bubble bubble-${m.role}`}>{m.text}</div>)}
         {busy && (
           <div className="bubble bubble-assistant typing"
                aria-label={saki.sakiState === 'transcribing' ? 'Transcribing your voice' : 'SAKI is thinking'}>
@@ -234,6 +250,121 @@ function ConversationsView() {
                   onClick={() => { saki.loadConversation(c.filename); setActiveView('chat') }}>Load</button>
         </div>
       ))}
+    </div>
+  )
+}
+
+/* ---------------- Environment: real settings (no secrets) ---------------- */
+function EnvironmentView() {
+  const { saki, moodLight, setMoodLight, faceAnimation, setFaceAnimation } = useApp()
+  const env = saki.environment
+
+  useEffect(() => { saki.refreshEnvironment() }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="panel-body">
+      <div className="muted">Display (this browser)</div>
+      <ToggleRow title="Mood light" meta="Green listening, blue thinking, warm speaking"
+                 on={moodLight} onToggle={() => setMoodLight(!moodLight)} />
+      <ToggleRow title="Face animation" meta="Blinking and the talking mouth"
+                 on={faceAnimation} onToggle={() => setFaceAnimation(!faceAnimation)} />
+
+      {!env ? (
+        <div className="empty">{saki.status === 'online' ? 'Loading…' : 'Connect to the backend to see its settings.'}</div>
+      ) : (
+        <>
+          <div className="muted">AI (src/config.py)</div>
+          <InfoBox items={[
+            ['Model', env.ai_model],
+            ['Reply token budget', env.chat_max_tokens],
+            ['Memory extraction budget', env.extraction_max_tokens],
+            ['Messages kept in context', env.max_history],
+          ]} />
+          <div className="muted">Voice</div>
+          <InfoBox items={[
+            ['Voice output', env.voice_output ? 'Available' : 'Unavailable', env.voice_output ? 'c-ok' : 'c-bad'],
+            ['Text-to-speech model', env.tts_model],
+            ['Custom voice', env.voice_id_set ? 'Set' : 'Default'],
+            ['Spoken length limit', env.voice_max_chars > 0 ? `${env.voice_max_chars} chars` : 'Unlimited'],
+            ['Voice input', env.voice_input ? 'Available' : 'Unavailable', env.voice_input ? 'c-ok' : 'c-bad'],
+            ['Speech-to-text model', env.stt_model],
+            ['Language', env.stt_language],
+          ]} />
+          <div className="muted">API keys (.env): values are never shown</div>
+          <InfoBox items={Object.entries(env.keys).map(([name, set]) =>
+            [name, set ? 'Set' : 'Missing', set ? 'c-ok' : 'c-bad'] as InfoItem)} />
+          <div className="muted">Server</div>
+          <InfoBox items={[
+            ['Address', env.server],
+            ['Allowed pages', env.allowed_origins.length],
+            ['Open connections', env.connections],
+            ['Python', env.python],
+          ]} />
+          <p className="muted">To change these, edit <b>src/config.py</b> or <b>.env</b> and restart the backend.</p>
+        </>
+      )}
+    </div>
+  )
+}
+
+type InfoItem = [label: string, value: string | number, tone?: string]
+
+function InfoBox({ items }: { items: InfoItem[] }) {
+  return (
+    <div className="row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+      {items.map(([label, value, tone]) => (
+        <div className="stat" key={label}><span>{label}</span><span className={tone}>{value}</span></div>
+      ))}
+    </div>
+  )
+}
+
+function ToggleRow({ title, meta, on, onToggle }: { title: string; meta: string; on: boolean; onToggle: () => void }) {
+  return (
+    <div className="row big-toggle">
+      <div className="row-main"><div className="row-title">{title}</div><div className="row-meta">{meta}</div></div>
+      <button className="theme-switch pressable" style={{ position: 'static', padding: 0, background: 'none', border: 'none' }}
+              role="switch" aria-checked={on} aria-label={title} onClick={onToggle}>
+        <span className="switch-track" data-on={on}><span className="switch-thumb" /></span>
+      </button>
+    </div>
+  )
+}
+
+/* ---------------- Error Logs: server + browser problems ---------------- */
+function LogsView() {
+  const { saki } = useApp()
+  const [onlyErrors, setOnlyErrors] = useState(false)
+
+  useEffect(() => { saki.refreshLogs() }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  const errors = saki.logs.filter(l => l.level === 'error').length
+  const shown = [...saki.logs].reverse().filter(l => !onlyErrors || l.level === 'error')   // newest first
+  const tone = { error: 'c-bad', warning: 'c-warn', info: 'c-accent' } as const
+
+  return (
+    <div className="panel-body">
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div className="chips">
+          <button className="chip pressable" aria-pressed={!onlyErrors} onClick={() => setOnlyErrors(false)}>All · {saki.logs.length}</button>
+          <button className="chip pressable" aria-pressed={onlyErrors} onClick={() => setOnlyErrors(true)}>Errors · {errors}</button>
+        </div>
+        <button className="icon-btn pressable" style={{ marginLeft: 'auto' }} aria-label="Refresh" onClick={saki.refreshLogs}>
+          <RefreshCw size={16} />
+        </button>
+        <button className="btn btn-ghost pressable" disabled={saki.logs.length === 0} onClick={saki.clearLogs}>Clear</button>
+      </div>
+      {shown.length === 0 && <div className="empty">No problems logged. 🎉</div>}
+      {shown.map((l, i) => (
+        <div className="row" key={`${l.time}-${i}`}>
+          <span className={`dot ${tone[l.level]}`} style={{ marginTop: 5 }} />
+          <div className="row-main">
+            <div className="row-title">{l.message}</div>
+            <div className="row-meta">{l.source} · {l.origin === 'browser' ? 'browser' : 'server'} · {relativeTime(l.time)}</div>
+          </div>
+        </div>
+      ))}
+      <p className="muted">Server entries live in memory and reset when the backend restarts.</p>
     </div>
   )
 }

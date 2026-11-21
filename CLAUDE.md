@@ -4,44 +4,52 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-SAKI is a personal AI companion: a terminal chat app (Python) with persistent long-term memory, optional voice I/O, and a separate 3D avatar frontend (React/Three.js). The roadmap and handover notes are in `PROJECT_STATE.md`; `docs/TROUBLESHOOTING.md` and `IMPORTANT_USAGE_NOTES.md` cover known gotchas.
+SAKI is a personal AI companion: a Python backend with persistent long-term memory and voice I/O, used either from a terminal app or from a React/Three.js browser dashboard with a 3D avatar. The handover notes are in `PROJECT_STATE.md`; `docs/TROUBLESHOOTING.md` and `IMPORTANT_USAGE_NOTES.md` cover known gotchas.
 
 ## Commands
 
 Windows / PowerShell project, run from the repo root.
 
 ```powershell
-pip install -r requirements.txt     # no pinned versions
-python src\main.py                  # run the terminal app
+pip install -r requirements.txt     # pinned versions (Python 3.10)
+python src\api_server.py            # backend for the dashboard (http://127.0.0.1:8000)
+npm --prefix frontend run dev       # dashboard (http://localhost:5173, strict port)
+python src\main.py                  # terminal app (works without the dashboard)
 python verify_fixes.py              # checks that config/token-budget fixes are in place
 python test_meta_query.py           # meta-query detection script
 python test_memory_integration.py   # memory integration script
 ```
 
 - There is no pytest suite, linter, or build step for Python. The `test_*.py` files and `verify_fixes.py` are standalone scripts. Several of them insert `src/` into `sys.path`, so run them from the repo root. Manual scenarios are in `TESTING.md`.
-- Frontend (`frontend/`, separate npm project): `npm run dev`, `npm run build` (runs `tsc` then `vite build`), `npm run inspect-model` (inspects the GLB in `model/`). `frontend/README.md` has the keyboard shortcuts.
+- Frontend (`frontend/`, separate npm project): `npm run dev`, `npm run build` (runs `tsc` then `vite build`), `npm run inspect-model`.
+- Blender tooling (headless Blender 5.2): `tools/blender/rig_saki.py` rebuilds `frontend/public/models/saki_rigged.glb` from `saki.glb` (rig, real mouth with teeth/tongue, `mouthOpen` shape key; `--preview DIR` renders test poses); `tools/blender/face_landmarks.py` measures the painted eyes/mouth. Commands are in each file's docstring.
 
 Required `.env` (see `.env.example`): `GROQ_API_KEY`, `FISH_API_KEY`, `FISH_VOICE_ID`. Optional: `VOICE_MAX_CHARS` (0 means unlimited), `STT_LANGUAGE`, `VOICE_DEBUG`, `FISH_TTS_MODEL`.
 
 ## Architecture
 
-All Python lives flat in `src/`, and modules import each other by bare name (`from memory_store import ...`). Run `src/main.py` directly rather than as a package.
+All Python lives flat in `src/`, and modules import each other by bare name (`from memory_store import ...`). Run scripts directly rather than as a package.
 
-- `main.py` is the REPL. `process_command()` handles the commands (exit, clear, save, list, memory commands, voice toggling) and returns `'exit'`, `'continue'`, or `None`. `None` means the input is chat and goes to `handle_user_message()`. Session state lives in a mutable `state` dict because the nested functions rebind it. A module-level `cleaned_up` flag and an exit handler (`cleanup_on_exit`) make sure memories are extracted even if the window is closed unexpectedly.
+- `api_server.py` is the FastAPI bridge for the dashboard: `/health` and a `/ws` WebSocket (JSON text frames + binary audio frames; the message format is documented in its module docstring). One `SakiSession` per connection; one shared `MemoryManager`. Memory writes go through `memory_lock`; memory extraction, final extraction on disconnect and streamed speech run via `run_in_background` (tracked so shutdown waits). Listens on 127.0.0.1 with a WebSocket Origin allow-list (`ALLOWED_ORIGINS`, Vite on :5173). Problems go through `log_event` into `EVENT_LOG` (the dashboard's Error Logs panel); `environment_info()` never sends API key values.
+- `saki_core.py` (`SakiSession`) is the chat/memory/conversation logic without `print`/`input`: `chat(text, extract=...)`, memory and conversation operations, filename checks against path traversal.
+- `main.py` is the terminal REPL. `process_command()` handles the commands (exit, clear, save, list, memory commands, voice toggling) and returns `'exit'`, `'continue'`, or `None`. `None` means the input is chat and goes to `handle_user_message()`. Session state lives in a mutable `state` dict because the nested functions rebind it. A module-level `cleaned_up` flag and an exit handler (`cleanup_on_exit`) make sure memories are extracted even if the window is closed unexpectedly.
 - `config.py` holds the `Config` class: model name, system prompt, token budgets, voice/STT settings, and `MAX_HISTORY`. The model is `openai/gpt-oss-20b` on Groq, which is a reasoning model. Reasoning tokens count against `max_tokens`, so `CHAT_MAX_TOKENS` and `EXTRACTION_MAX_TOKENS` are deliberately large. Keep them generous or responses and extractions come back empty or truncated.
 - `ai_handler.py` wraps the Groq chat call. It builds the prompt from the system prompt, retrieved memories, and the trimmed conversation history.
 - Memory is three layers:
   - `memory_manager.py` is the orchestrator. It handles extraction throttling (`message_count`; `force=True` bypasses it), retrieval, and meta-queries such as "what do you know about me".
-  - `memory_extractor.py` uses an LLM call to pull facts out of each exchange. It includes a sensitive-pattern filter, which was recently narrowed to avoid false positives like "secret code".
-  - `memory_store.py` is JSON persistence with a backup file and fuzzy duplicate detection. It stores to `data/memory/memories.json` and `memories_backup.json`.
+  - `memory_extractor.py` uses an LLM call to pull facts out of each exchange. It includes a sensitive-pattern filter (narrowed to avoid false positives like "secret code").
+  - `memory_store.py` is JSON persistence with a backup file and fuzzy duplicate detection. Its default folder is `<project root>/data/memory` regardless of the launch folder.
 - `conversation_manager.py` saves and loads whole chats as JSON in `data/conversations/`.
-- `voice_handler.py` covers TTS (Fish Audio, chunked and played from a background worker thread via pygame) and push-to-talk STT (`sounddevice` plus the `keyboard` hotkey, transcribed through Groq Whisper).
+- Voice: `voice_service.py` (server: Fish Audio TTS to MP3 bytes, Groq Whisper STT with format sniffing) and `voice_handler.py` (terminal: pygame playback, `keyboard` push-to-talk). Both use `voice_text.py` for text cleaning/chunking.
 
-Flow per chat turn: retrieve relevant memories, call the AI with history plus memories, print the reply, optionally speak it, then `extract_and_store`. History is trimmed to `MAX_HISTORY` and must start with a `user` message.
+Flow per chat turn: retrieve relevant memories, call the AI with history plus memories, reply, optionally speak it, then extract memories (in the browser: in the background after the reply). History is trimmed to `MAX_HISTORY` and must start with a `user` message.
 
-The `frontend/` avatar is currently a standalone viewer. Nothing in `frontend/src` talks to the Python app yet.
+Frontend (`frontend/src`): `App.tsx` holds UI state and layout insets; `components/ui/` is the dashboard (sidebar, panels, right column, input bar); `hooks/useSakiSocket.ts` owns the WebSocket and all server data; `services/audioPlayer.ts` plays streamed speech and measures loudness; `components/SakiModel.tsx` + `avatarMotion.ts` + `faceOverlay.ts` animate the rigged model (bones, blink shader, `mouthOpen` morph target). Replies render through `react-markdown` (no raw HTML).
 
 ## Gotchas
 
-- `data/` is gitignored, but `data/memory/*.json` currently shows as tracked and modified in git status. Don't commit personal memory contents casually.
+- `data/` is gitignored, but `data/memory/*.json` is tracked in git and shows as modified. Don't commit personal memory contents casually.
 - Python 3.10 and Windows-only assumptions (the `keyboard` and `sounddevice` libraries, PowerShell scripts).
+- The backend only accepts browser connections from port 5173; Vite uses `strictPort`.
+- After rebuilding `saki_rigged.glb`, do a full page reload (a `#hash`-only change does not reload).
+- The Claude desktop browser pane blocks microphones and throttles rendering: test voice input and animation smoothness in Chrome/Edge.

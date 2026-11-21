@@ -14,6 +14,8 @@ interface AvatarSceneProps {
   isDark: boolean
   showGrid: boolean
   orbit: boolean
+  moodLight: boolean
+  faceAnimation: boolean
   insets: Insets
   onModelLoaded: () => void
 }
@@ -22,7 +24,7 @@ interface AvatarSceneProps {
  * The 3D scene behind the dashboard. Theme, grid, orbit camera and layout
  * come from App.tsx (the dashboard's Frontend Controls).
  */
-function AvatarScene({ signals, isDark, showGrid, orbit, insets, onModelLoaded }: AvatarSceneProps) {
+function AvatarScene({ signals, isDark, showGrid, orbit, moodLight, faceAnimation, insets, onModelLoaded }: AvatarSceneProps) {
   return (
     <Canvas
       camera={{
@@ -67,10 +69,10 @@ function AvatarScene({ signals, isDark, showGrid, orbit, insets, onModelLoaded }
       <CameraLayout insets={insets} />
 
       {/* Soft coloured light that reflects SAKI's state */}
-      <MoodLight signals={signals} />
+      {moodLight && <MoodLight signals={signals} />}
 
       {/* The SAKI 3D model (animated: breathing, head motion, blinking, talking) */}
-      <SakiModel signals={signals} onLoaded={onModelLoaded} />
+      <SakiModel signals={signals} faceAnimation={faceAnimation} onLoaded={onModelLoaded} />
 
       {/* Orbit camera: drag to look around (Frontend Controls → 3D, or the O key) */}
       {orbit && <OrbitControls enableDamping dampingFactor={0.05} minDistance={1} maxDistance={10} />}

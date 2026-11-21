@@ -5,6 +5,8 @@ import type {
   ChatMessage,
   ClientMessage,
   ConnectionStatus,
+  EnvironmentInfo,
+  LogEntry,
   MemoryItem,
   MemoryStats,
   SakiState,
@@ -39,6 +41,9 @@ export function useSakiSocket() {
   const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null)
   const [memories, setMemories] = useState<MemoryItem[]>([])
   const [conversations, setConversations] = useState<SavedConversation[]>([])
+  const [serverLogs, setServerLogs] = useState<LogEntry[]>([])
+  const [browserLogs, setBrowserLogs] = useState<LogEntry[]>([])
+  const [environment, setEnvironment] = useState<EnvironmentInfo | null>(null)
 
   // useRef = a box that keeps a value between renders WITHOUT causing a
   // re-render when it changes. Perfect for the socket, the audio player,
@@ -52,11 +57,20 @@ export function useSakiSocket() {
     setMessages(prev => [...prev, { id: nextId.current++, role, text }])
   }, [])
 
+  /** Problems noticed in the browser (lost connection, blocked audio...). */
+  const logBrowser = useCallback((level: LogEntry['level'], source: string, message: string) => {
+    setBrowserLogs(prev => [...prev.slice(-99),
+      { time: new Date().toISOString(), level, source, message, origin: 'browser' as const }])
+  }, [])
+
   // The audio player is created once and lives as long as the page.
   if (!playerRef.current) {
     playerRef.current = new AudioQueue(
       setSpeaking,
-      () => addMessage('notice', 'The browser blocked audio. Click anywhere on the page, then try again.'),
+      () => {
+        addMessage('notice', 'The browser blocked audio. Click anywhere on the page, then try again.')
+        logBrowser('warning', 'voice output', 'The browser blocked audio playback (autoplay policy)')
+      },
     )
   }
   const player = playerRef.current
@@ -69,6 +83,7 @@ export function useSakiSocket() {
     let attempt = 0
     let reconnectTimer: number | undefined
     let hadSession = false
+    let wasOnline = false
 
     const connect = () => {
       if (disposed) return
@@ -79,6 +94,7 @@ export function useSakiSocket() {
 
       ws.onopen = () => {
         attempt = 0
+        wasOnline = true
         setStatus('online')
       }
 
@@ -102,7 +118,7 @@ export function useSakiSocket() {
             }
             hadSession = true
             // Fill the Memory / Conversations panels with real data.
-            for (const type of ['get_memory_stats', 'list_memories', 'list_conversations'] as const) {
+            for (const type of ['get_memory_stats', 'list_memories', 'list_conversations', 'get_logs', 'get_environment'] as const) {
               ws.send(JSON.stringify({ type } satisfies ClientMessage))
             }
             // The new server session starts with voice off: re-apply the choice.
@@ -164,7 +180,16 @@ export function useSakiSocket() {
             break
           case 'error':
             addMessage('error', msg.message)
+            logBrowser('warning', 'server reply', msg.message)
             break
+          case 'logs':
+            setServerLogs(msg.items.map(l => ({ ...l, origin: 'server' as const })))
+            break
+          case 'environment': {
+            const { type: _type, ...info } = msg
+            setEnvironment(info)
+            break
+          }
           case 'cleared':
             setMessages([])
             break
@@ -182,6 +207,10 @@ export function useSakiSocket() {
         if (disposed) return
 
         setStatus('offline')
+        if (wasOnline) {
+          logBrowser('error', 'connection', 'Lost the connection to the backend; reconnecting automatically')
+          wasOnline = false
+        }
         const delay = Math.min(
           CONFIG.BACKEND.RECONNECT_BASE_MS * 2 ** attempt,
           CONFIG.BACKEND.RECONNECT_MAX_MS,
@@ -201,7 +230,7 @@ export function useSakiSocket() {
       wsRef.current = null
       player.stop()
     }
-  }, [addMessage, player])
+  }, [addMessage, logBrowser, player])
 
   const openSocket = (): WebSocket | null => {
     const ws = wsRef.current
@@ -283,15 +312,24 @@ export function useSakiSocket() {
     wsRef.current?.close()
   }
 
+  /** Error Logs panel: server + browser entries, oldest first. */
+  const logs = [...serverLogs, ...browserLogs].sort((a, b) => a.time.localeCompare(b.time))
+  const refreshLogs = () => send({ type: 'get_logs' })
+  const clearLogs = () => {
+    setBrowserLogs([])
+    if (!send({ type: 'clear_logs' })) setServerLogs([])
+  }
+  const refreshEnvironment = () => send({ type: 'get_environment' })
+
   /** Loudness of SAKI's voice right now (0..1), for avatar animation. */
   const getSpeechLevel = useCallback(() => player.getLevel(), [player])
 
   return {
     messages, status, sakiState, speaking,
     voiceEnabled, voiceAvailable, sttAvailable,
-    memoryStats, memories, conversations,
+    memoryStats, memories, conversations, logs, environment,
     sendMessage, sendAudio, setVoice, stopSpeaking, clearChat,
     refreshMemories, deleteMemory, refreshConversations, saveConversation, loadConversation,
-    resetSession, getSpeechLevel,
+    resetSession, refreshLogs, clearLogs, refreshEnvironment, getSpeechLevel,
   }
 }

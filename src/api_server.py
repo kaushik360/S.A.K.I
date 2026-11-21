@@ -33,6 +33,8 @@ MESSAGE FORMAT
         {"type": "list_conversations"}          -> conversations
         {"type": "save_conversation", "title": "optional"}   -> conversation_saved
         {"type": "load_conversation", "filename": "...json"} -> conversation_loaded
+        {"type": "get_logs"} / {"type": "clear_logs"}           -> logs
+        {"type": "get_environment"}             -> environment
     Server -> browser:
         {"type": "connected", "session_id": "ab12cd34",
          "voice_available": true, "stt_available": true}
@@ -54,6 +56,9 @@ MESSAGE FORMAT
         {"type": "conversations", "items": [{"filename", "title", "timestamp", "message_count"}]}
         {"type": "conversation_saved", "filename": "..."}
         {"type": "conversation_loaded", "filename": "...", "messages": [{"role", "content"}]}
+        {"type": "logs", "items": [{"time", "level", "source", "message"}, ...]}
+        {"type": "environment", "ai_model": "...", "keys": {"GROQ_API_KEY": true}, ...}
+                                                (API keys are only reported as set / not set)
         {"type": "error", "message": "..."}
 """
 
@@ -74,7 +79,9 @@ import asyncio
 import base64
 import json
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -108,6 +115,22 @@ MAX_MESSAGE_CHARS = 4000
 # A 60-second browser recording is well under 1 MB; 5 MB leaves lots of room.
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
+# Recent warnings/errors, shown in the frontend's "Error Logs" panel.
+# Kept in memory only (cleared when the server restarts), newest last.
+EVENT_LOG: deque = deque(maxlen=100)
+
+
+def log_event(level: str, source: str, message: str):
+    """Record a warning/error for the Error Logs panel, and print it as before."""
+    EVENT_LOG.append({
+        "time": datetime.now().isoformat(timespec="seconds"),
+        "level": level,            # "error" | "warning" | "info"
+        "source": source,          # e.g. "chat", "voice", "memory"
+        "message": str(message)[:500],
+    })
+    icon = {"error": "❌", "warning": "⚠️ ", "info": "ℹ️ "}.get(level, "")
+    print(f"{icon} [{source}] {message}")
+
 
 # ---------------------------------------------------------------------- #
 # Startup
@@ -140,13 +163,13 @@ def build_voice_parts() -> dict:
         try:
             tts = TextToSpeech()
         except Exception as e:
-            print(f"⚠️  Voice output disabled: {e}")
+            log_event("warning", "voice", f"Voice output disabled: {e}")
     else:
-        print("ℹ️  Voice output disabled (no FISH_API_KEY in .env)")
+        log_event("info", "voice", "Voice output disabled (no FISH_API_KEY in .env)")
     try:
         stt = SpeechToText()
     except Exception as e:
-        print(f"⚠️  Voice input disabled: {e}")
+        log_event("warning", "voice", f"Voice input disabled: {e}")
     return {"tts": tts, "stt": stt}
 
 
@@ -248,7 +271,7 @@ async def chat_socket(ws: WebSocket):
     # (like a Python test script) send no Origin and are allowed.
     origin = ws.headers.get("origin")
     if origin is not None and origin not in ALLOWED_ORIGINS:
-        print(f"🚫 Rejected WebSocket from origin: {origin}")
+        log_event("warning", "server", f"Rejected a connection from another website: {origin}")
         await ws.close(code=1008)  # 1008 = "policy violation"
         return
 
@@ -306,8 +329,33 @@ async def chat_socket(ws: WebSocket):
                     async with app.state.memory_lock:
                         await asyncio.to_thread(session.extract_from_last_exchange)
                 except Exception as e:
-                    print(f"⚠️  Final extraction failed [{session_id}]: {e}")
+                    log_event("error", "memory", f"Final memory extraction failed [{session_id}]: {e}")
             run_in_background(final_extraction())
+
+
+def environment_info() -> dict:
+    """
+    SAKI's current settings for the Environment panel. Secrets are NEVER
+    sent: for API keys we only say whether they are set.
+    """
+    return {
+        "ai_model": Config.MODEL_NAME,
+        "chat_max_tokens": Config.CHAT_MAX_TOKENS,
+        "extraction_max_tokens": Config.EXTRACTION_MAX_TOKENS,
+        "max_history": Config.MAX_HISTORY,
+        "stt_model": Config.STT_MODEL,
+        "stt_language": Config.STT_LANGUAGE or "auto-detect",
+        "tts_model": Config.FISH_TTS_MODEL,
+        "voice_id_set": bool(Config.FISH_VOICE_ID),
+        "voice_max_chars": Config.VOICE_MAX_CHARS,
+        "keys": {"GROQ_API_KEY": bool(Config.GROQ_API_KEY), "FISH_API_KEY": bool(Config.FISH_API_KEY)},
+        "voice_output": app.state.tts is not None,
+        "voice_input": app.state.stt is not None,
+        "server": f"http://{HOST}:{PORT}",
+        "allowed_origins": ALLOWED_ORIGINS,
+        "python": sys.version.split()[0],
+        "connections": app.state.connections,
+    }
 
 
 async def send_memory_stats(ws: WebSocket, session: SakiSession):
@@ -345,6 +393,17 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
 
     elif msg_type == "stop_speech":
         conn["speaking_id"] = None
+
+    # --- Error Logs / Environment panels ---------------------------------
+    elif msg_type == "get_logs":
+        await send(ws, "logs", items=list(EVENT_LOG))
+
+    elif msg_type == "clear_logs":
+        EVENT_LOG.clear()
+        await send(ws, "logs", items=[])
+
+    elif msg_type == "get_environment":
+        await send(ws, "environment", **environment_info())
 
     # --- Memory panel ---------------------------------------------------
     elif msg_type == "get_memory_stats":
@@ -395,7 +454,7 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
             # SakiSession rejects names like "..\\secret.json" (path traversal).
             await asyncio.to_thread(session.load_conversation, filename if isinstance(filename, str) else "")
         except (ValueError, OSError, KeyError) as e:
-            print(f"⚠️  Couldn't load conversation {filename!r}: {e}")
+            log_event("warning", "conversations", f"Couldn't load conversation {filename!r}: {e}")
             await send(ws, "error", message="Couldn't load that conversation")
             return
         conn["speaking_id"] = None
@@ -435,7 +494,7 @@ async def handle_audio(ws: WebSocket, session: SakiSession, conn: dict, audio: b
     try:
         transcript = await asyncio.to_thread(app.state.stt.transcribe, audio, extension)
     except Exception as e:
-        print(f"❌ Transcription failed: {e}")
+        log_event("error", "voice input", f"Transcription failed: {e}")
         transcript = None
         error = "Rate limit reached, try again shortly" if "429" in str(e) else "Couldn't transcribe that"
     else:
@@ -461,7 +520,7 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
         # extract=False: memories are extracted in the background below.
         result = await asyncio.to_thread(session.chat, text, False)
     except Exception as e:
-        print(f"❌ Chat turn failed: {e}")
+        log_event("error", "chat", f"Chat turn failed: {e}")
         await send(ws, "error", message="Something went wrong on SAKI's side.")
     else:
         if result.ok:
@@ -477,6 +536,7 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
                 start_speech(ws, conn, reply_id, result.reply)
             start_background_extraction(ws, session, conn, text, result.reply)
         else:
+            log_event("warning", "chat", f"No reply from the AI: {result.error}")
             await send(ws, "error", message=result.error)
     finally:
         await send(ws, "status", state="idle")
@@ -500,7 +560,7 @@ def start_background_extraction(ws: WebSocket, session: SakiSession, conn: dict,
             async with app.state.memory_lock:
                 stored = await asyncio.to_thread(session.extract_memories, user_text, reply)
         except Exception as e:
-            print(f"⚠️  Background extraction failed: {e}")
+            log_event("error", "memory", f"Background memory extraction failed: {e}")
             return
         if stored:
             await safe_send(ws, conn, "memory_update", stored=stored)
@@ -534,7 +594,7 @@ def start_speech(ws: WebSocket, conn: dict, reply_id: int, text: str):
                                 mime="audio/mpeg",
                                 data=base64.b64encode(audio).decode("ascii"))
         except Exception as e:
-            print(f"⚠️  Text-to-speech failed: {e}")
+            log_event("error", "voice output", f"Text-to-speech failed: {e}")
             await safe_send(ws, conn, "error", message="Voice output failed for this reply")
         finally:
             # Tell the browser this reply's audio is complete (or cut short).

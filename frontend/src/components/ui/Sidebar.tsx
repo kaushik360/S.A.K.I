@@ -17,6 +17,7 @@ interface NavEntry {
 export function Sidebar() {
   const app = useApp()
   const { saki, activeView, setActiveView } = app
+  const errorCount = saki.logs.filter(l => l.level === 'error').length
 
   const entries: NavEntry[] = [
     { id: 'chat', icon: MessageSquareText, label: 'AI Chat', sub: 'Talk with SAKI' },
@@ -25,8 +26,9 @@ export function Sidebar() {
     { id: 'memory', icon: Brain, label: 'Memory', sub: saki.memoryStats ? `${saki.memoryStats.total} memories` : 'Long-term memory' },
     { id: 'conversations', icon: History, label: 'Conversations', sub: 'Save / load chats' },
     { id: 'overview', icon: Activity, label: 'Overview', sub: 'Memory, status, actions', compactOnly: true },
-    { id: 'environment', icon: Settings, label: 'Environment', sub: 'Settings & config', soon: true },
-    { id: 'logs', icon: TriangleAlert, label: 'Error Logs', sub: 'View errors', soon: true },
+    { id: 'environment', icon: Settings, label: 'Environment', sub: 'Settings & config' },
+    { id: 'logs', icon: TriangleAlert, label: 'Error Logs',
+      sub: errorCount ? `${errorCount} error${errorCount === 1 ? '' : 's'}` : 'No problems' },
   ]
 
   return (

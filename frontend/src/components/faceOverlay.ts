@@ -137,6 +137,15 @@ export class FaceAnimator {
     }
   }
 
+  /** Face animation switched off: eyes open, mouth closed. */
+  rest() {
+    if (this.blinkUniforms) this.blinkUniforms.uBlink.value = 0
+    this.mouth = 0
+    for (const { mesh, index } of this.mouthTargets) {
+      if (mesh.morphTargetInfluences) mesh.morphTargetInfluences[index] = 0
+    }
+  }
+
   update(t: number, dt: number, s: AvatarSignals) {
     const ease = (rate: number) => 1 - Math.exp(-dt * rate)
 

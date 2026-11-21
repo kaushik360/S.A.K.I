@@ -37,12 +37,14 @@ export const CONFIG = {
   // Avatar behaviour
   AVATAR: {
     // Soft coloured light on SAKI's face: green = listening to you,
-    // blue = thinking, warm = speaking. Set to false to turn it off.
+    // blue = thinking, warm = speaking. Default for the dashboard switch
+    // (Environment → Display), which remembers your choice per browser.
     MOOD_LIGHT: true,
     // 1 = default subtle glow; 0.5 = fainter; 2 = stronger.
     MOOD_LIGHT_STRENGTH: 1,
     // Blinking eyes (shader) + mouth that opens while she speaks (a real
-    // mouth in saki_rigged.glb; see components/faceOverlay.ts). false = off.
+    // mouth in saki_rigged.glb; see components/faceOverlay.ts). Default for
+    // the dashboard switch (Environment → Display).
     FACE_ANIMATION: true,
   },
 

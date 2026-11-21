@@ -5,59 +5,47 @@
 ## About
 SAKI is my personal AI companion project - a portfolio piece and practical tool that combines:
 - ChatGPT-like intelligence
-- Voice interaction
-- Persistent memory
-- 3D avatar (future)
+- Voice interaction (speak to her, hear her answer)
+- Persistent long-term memory
+- A 3D anime avatar that breathes, listens, blinks and talks
 - Smart home integration (future)
 
 ## Current Status
 
-**Stage 3 - Intelligent Long-Term Memory** ✅ **COMPLETE!**
-- [x] AI-assisted memory extraction
-- [x] Persistent JSON storage with backup
-- [x] Intelligent context retrieval
-- [x] Memory injection into AI responses
-- [x] User commands (list, search, stats, clear)
-- [x] Cross-session persistence
-- [x] Privacy-focused local storage
+| Stage | Status |
+|---|---|
+| 1 - Core AI (Groq chat, terminal) | ✅ |
+| 2 - Conversation persistence | ✅ |
+| 3 - Intelligent long-term memory | ✅ |
+| 4 - Browser bridge (FastAPI + WebSocket) and voice | ✅ |
+| 5 - Dashboard UI | ✅ |
+| 6 - Living 3D avatar (rig, blinking, real mouth) | ✅ |
+| 7 - Cleanup (pinned deps, logs, settings, docs) | ✅ |
+| Next - proactive features, smart home | ⏳ |
 
-**Stage 2 - Conversation Persistence** ✅ **COMPLETE!**
-- [x] Save/load conversations
-- [x] Auto-save on exit
-- [x] Interactive conversation picker
+Full details: [`PROJECT_STATE.md`](PROJECT_STATE.md).
 
-**Stage 1 - Core AI** ✅ **COMPLETE!**
-- [x] Project setup
-- [x] Basic chat functionality
-- [x] Groq API integration (GPT-OSS 20B)
-- [x] Conversation history during session
-- [x] Error handling
-- [x] Interactive terminal interface
+## Quick start
 
-**🎉 SAKI now has intelligent, persistent memory!**
-
-### Try it now:
 ```powershell
-cd D:\SAKI
-python src\main.py
+pip install -r requirements.txt
+cd frontend; npm install; cd ..
+copy .env.example .env        # then add your API keys
+python src\api_server.py      # window 1: backend
+npm --prefix frontend run dev # window 2: open http://localhost:5173
 ```
 
-Tell SAKI about your goals, then close and reopen - it remembers!
-
-See `docs/Stage_3_Summary.md` for complete documentation.
+Prefer the terminal? `python src\main.py` still works on its own.
 
 ## Tech Stack
-- **Language**: Python 3.10
-- **AI Model**: Groq API (Llama 3)
-- **Future**: Voice, 3D avatar, memory system
-
-## Setup Instructions
-1. Install dependencies: `pip install -r requirements.txt`
-2. Create `.env` file with your Groq API key
-3. Run: `python src/main.py`
+- **Backend**: Python 3.10, FastAPI + WebSocket, JSON storage
+- **AI**: Groq (`openai/gpt-oss-20b` chat, Whisper speech-to-text)
+- **Voice output**: Fish Audio
+- **Frontend**: React 18, TypeScript, Vite, Three.js / React Three Fiber
+- **3D tooling**: Blender 5.2 scripts in `tools/blender/` (rig, mouth, face landmarks)
 
 ## Documentation
-See `docs/` folder for learning notes and architecture details.
-
----
-Built with curiosity and determination 🚀
+- [`PROJECT_STATE.md`](PROJECT_STATE.md) - architecture, features, how it fits together
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) - when something doesn't work
+- [`IMPORTANT_USAGE_NOTES.md`](IMPORTANT_USAGE_NOTES.md) - terminal app memory tips
+- `docs/` - learning notes and stage summaries
