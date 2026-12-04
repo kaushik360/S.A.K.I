@@ -24,8 +24,9 @@ from voice_text import clean_text, limit_length, split_into_chunks
 FIRST_PIECE_MAX = 120
 
 # Whisper doesn't know the name "SAKI" (it heard "Socky"). A short prompt
-# with the expected vocabulary makes it spell names correctly.
-STT_PROMPT = "The user is talking to SAKI, their personal AI companion."
+# with the expected vocabulary makes it spell names correctly. (The text lives
+# in config.py because the Hinglish setting changes it.)
+STT_PROMPT = Config.STT_PROMPT
 
 
 def prepare_speech(text: str) -> List[str]:

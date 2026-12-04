@@ -24,7 +24,7 @@ python test_memory_integration.py   # memory integration script
 - Frontend (`frontend/`, separate npm project): `npm run dev`, `npm run build` (runs `tsc` then `vite build`), `npm run inspect-model`.
 - Blender tooling (headless Blender 5.2): `tools/blender/rig_saki.py` rebuilds `frontend/public/models/saki_rigged.glb` from `saki.glb` (rig, real mouth with teeth/tongue, `mouthOpen` shape key; `--preview DIR` renders test poses); `tools/blender/face_landmarks.py` measures the painted eyes/mouth. Commands are in each file's docstring.
 
-Required `.env` (see `.env.example`): `GROQ_API_KEY`, `FISH_API_KEY`, `FISH_VOICE_ID`. Optional: `VOICE_MAX_CHARS` (0 means unlimited), `STT_LANGUAGE`, `VOICE_DEBUG`, `FISH_TTS_MODEL`.
+Required `.env` (see `.env.example`): `GROQ_API_KEY`, `FISH_API_KEY`, `FISH_VOICE_ID`. Optional: `VOICE_MAX_CHARS` (0 means unlimited), `STT_LANGUAGE`, `SAKI_LANGUAGE` (`en` default, or `hinglish`: replies in Roman-letter Hindi+English, STT auto-detects and gets a Roman-script prompt; see `config.py`), `VOICE_DEBUG`, `FISH_TTS_MODEL`.
 
 ## Architecture
 

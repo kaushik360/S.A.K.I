@@ -37,10 +37,27 @@ class Config:
     VOICE_MAX_CHARS = int(os.getenv("VOICE_MAX_CHARS", "2000"))  # 0 = unlimited
     VOICE_DEBUG = os.getenv("VOICE_DEBUG", "").lower() in ("true", "1", "yes")
     
+    # Language: "en" (default) or "hinglish" (Hindi + English mixed, written in
+    # Roman letters: "Kaise ho? Aaj ka plan kya hai?"). Set SAKI_LANGUAGE in .env.
+    SAKI_LANGUAGE = os.getenv("SAKI_LANGUAGE", "en").strip().lower()
+    HINGLISH = SAKI_LANGUAGE == "hinglish"
+
     # Speech-to-Text Configuration (Groq Whisper API)
     STT_MODEL = "whisper-large-v3-turbo"
-    STT_LANGUAGE = os.getenv("STT_LANGUAGE", "en")  # Empty string = auto-detect
+    # Hinglish switches between two languages mid-sentence, so Whisper must be
+    # free to detect the language itself: a forced language would mangle the
+    # other half. Otherwise: "en" by default (empty string = auto-detect).
+    STT_LANGUAGE = "" if HINGLISH else os.getenv("STT_LANGUAGE", "en")
     STT_MAX_SECONDS = 60
+    # A hint for Whisper about names and spelling. The Hinglish one is written in
+    # Roman letters on purpose: Whisper copies the style of its prompt, so this
+    # makes it answer "kya haal hai" instead of Devanagari.
+    STT_PROMPT = (
+        "Yaar SAKI, aaj ka plan kya hai? Mujhe meeting ke liye ready hona hai, "
+        "thoda help kar do. SAKI is my personal AI companion."
+        if HINGLISH else
+        "The user is talking to SAKI, their personal AI companion."
+    )
     
     # SAKI Personality
     SAKI_NAME = "SAKI"
@@ -54,7 +71,17 @@ class Config:
         If asked what you remember or know about the user, reference the specific 
         information provided in the "Relevant Information About User" section if present.
     """).strip()
-    
+
+    if HINGLISH:
+        SYSTEM_PROMPT += "\n\n" + textwrap.dedent("""
+            LANGUAGE: Talk to the user in Hinglish: natural Hindi mixed with English,
+            the way friends chat in India. Always write it in Roman (English) letters,
+            never in Devanagari, for example "Haan bilkul, main help karti hoon. Pehle
+            batao, kya chahiye?". Keep technical words in English. If the user writes
+            in plain English, you may answer with a lighter Hinglish mix. Keep
+            sentences short and easy to speak aloud.
+        """).strip()
+
     # Conversation Settings
     MAX_HISTORY = 10  # Keep exactly 10 messages for context
     

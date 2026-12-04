@@ -230,6 +230,9 @@ class VoiceHandler:
         }
         if Config.STT_LANGUAGE:
             transcribe_params["language"] = Config.STT_LANGUAGE
+        if Config.HINGLISH:
+            # Roman-letter hint so Hinglish comes back as "kya haal hai"
+            transcribe_params["prompt"] = Config.STT_PROMPT
 
         result = self.groq_client.audio.transcriptions.create(**transcribe_params)
         transcript = result.strip() if isinstance(result, str) else result.text.strip()

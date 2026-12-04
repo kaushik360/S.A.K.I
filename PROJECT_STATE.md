@@ -105,7 +105,7 @@ npm --prefix frontend run dev             # terminal 2 - open http://localhost:5
 ```
 
 `.env` (see `.env.example`): `GROQ_API_KEY` (required), `FISH_API_KEY` + `FISH_VOICE_ID` (voice
-output), optional `VOICE_MAX_CHARS` (0 = unlimited), `STT_LANGUAGE`, `VOICE_DEBUG`, `FISH_TTS_MODEL`.
+output), optional `VOICE_MAX_CHARS` (0 = unlimited), `STT_LANGUAGE`, `SAKI_LANGUAGE` (`en` or `hinglish`), `VOICE_DEBUG`, `FISH_TTS_MODEL`.
 
 Quick check: `powershell -ExecutionPolicy Bypass -File check_status.ps1`.
 Problems: `docs/TROUBLESHOOTING.md`.

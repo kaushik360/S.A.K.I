@@ -344,7 +344,8 @@ def environment_info() -> dict:
         "extraction_max_tokens": Config.EXTRACTION_MAX_TOKENS,
         "max_history": Config.MAX_HISTORY,
         "stt_model": Config.STT_MODEL,
-        "stt_language": Config.STT_LANGUAGE or "auto-detect",
+        "stt_language": ("Hinglish (auto-detect)" if Config.HINGLISH
+                         else Config.STT_LANGUAGE or "auto-detect"),
         "tts_model": Config.FISH_TTS_MODEL,
         "voice_id_set": bool(Config.FISH_VOICE_ID),
         "voice_max_chars": Config.VOICE_MAX_CHARS,
