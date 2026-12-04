@@ -199,6 +199,36 @@ body {
 }
 .switch-track[data-on='true'] .switch-thumb { transform: translateX(16px); }
 
+/* ---------- clock (top-centre) ---------- */
+.clock {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 16px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.clock-time {
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.clock-date {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.status-clock { display: none; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
 /* ---------- left: sidebar ---------- */
 .sidebar {
   position: fixed;
@@ -570,6 +600,9 @@ body {
 
   .input-bar { left: 50%; width: calc(100% - 2 * var(--edge)); bottom: 50px; }
   .status-tag { display: none; }
+  /* no room at the top between the brand and the theme switch */
+  .clock { display: none; }
+  .status-clock { display: inline; margin-left: auto; color: var(--text-dim); }
 }
 
 /* Reduced motion: keep fades, drop movement. */

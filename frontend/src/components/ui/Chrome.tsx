@@ -1,5 +1,40 @@
+import { useEffect, useState } from 'react'
 import { AudioLines, Moon, Sparkle, Sun } from 'lucide-react'
 import { useApp } from './appContext'
+
+/**
+ * The current local time, re-read every second. The state only changes when
+ * the displayed text changes, so React re-renders once a minute.
+ */
+function useNow(format: (d: Date) => string): string {
+  const [text, setText] = useState(() => format(new Date()))
+  useEffect(() => {
+    const id = window.setInterval(() => setText(format(new Date())), 1000)
+    return () => window.clearInterval(id)
+  }, [format])
+  return text
+}
+
+const formatTime = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const formatDate = (d: Date) =>
+  d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+
+/** Clock (top-centre): "9:41 PM · Sat, 5 Dec". */
+export function Clock() {
+  const time = useNow(formatTime)
+  const date = useNow(formatDate)
+  return (
+    <div className="clock card" role="timer" aria-label={`${time}, ${date}`}>
+      <span className="clock-time">{time}</span>
+      <span className="clock-date">{date}</span>
+    </div>
+  )
+}
+
+/** Small time for the status bar (shown on phones, where the top clock is hidden). */
+function StatusClock() {
+  return <span className="status-clock">{useNow(formatTime)}</span>
+}
 
 /** "✦ S A K I — YOUR AI COMPANION" (top-left). */
 export function Brand() {
@@ -50,6 +85,7 @@ export function StatusBar() {
       <span className={`dot ${tone}`} />
       <span>{text}</span>
       <span className="status-tag">SAKI · ALWAYS HERE FOR YOU</span>
+      <StatusClock />
     </footer>
   )
 }

@@ -4,7 +4,7 @@ import ModelDebugPanel from './components/ModelDebugPanel'
 import ErrorBoundary from './components/ErrorBoundary'
 import type { Insets } from './components/CameraLayout'
 import { AppContext, type AppState, type Theme, type ViewId } from './components/ui/appContext'
-import { Brand, StatusBar, ThemeSwitch } from './components/ui/Chrome'
+import { Brand, Clock, StatusBar, ThemeSwitch } from './components/ui/Chrome'
 import { Sidebar } from './components/ui/Sidebar'
 import { SidePanel } from './components/ui/SidePanel'
 import { RightColumn } from './components/ui/RightColumn'
@@ -130,6 +130,7 @@ function App() {
       </ErrorBoundary>
 
       <Brand />
+      <Clock />
       <ThemeSwitch />
       <Sidebar />
       <SidePanel />

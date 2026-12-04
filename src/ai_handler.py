@@ -5,8 +5,23 @@ This file handles all communication with the Groq AI API.
 It sends your messages to the AI and brings back responses.
 """
 
+from datetime import datetime
+
 from groq import Groq
 from config import Config
+
+
+def current_time_line() -> str:
+    """
+    One line telling SAKI the current local date and time, e.g.
+    "Current date and time: Saturday, 05 December 2026, 09:41 PM (India Standard Time)".
+    Read fresh on every message, so it is always up to date.
+    """
+    now = datetime.now().astimezone()
+    zone = now.tzname() or now.strftime("UTC%z")
+    return (f"Current date and time: {now:%A, %d %B %Y, %I:%M %p} ({zone}). "
+            "Use it when the user asks about the time, date or day, or when "
+            "something depends on it (greetings, 'tomorrow', deadlines).")
 
 class AIHandler:
     """
@@ -56,7 +71,11 @@ class AIHandler:
             for mem in memories:
                 memory_context += f"\n- {mem['content']}"
             system_content += memory_context
-        
+
+        # Clock: the model has no idea what time it is, so tell it on every
+        # message (this computer's local time = the user's time).
+        system_content += "\n\n" + current_time_line()
+
         # Build the messages list
         # This tells the AI: "Here's who you are, here's the conversation so far"
         messages = [
