@@ -11,6 +11,10 @@ export type ServerMessage =
   | { type: 'live_state'; enabled: boolean; reason?: string }
   // A live glance finished (vision requests left today, if known)
   | { type: 'live_seen'; remaining: number | null }
+  // PC control: something SAKI did, a risky action waiting for Yes/No, and its outcome
+  | { type: 'action'; text: string; ok: boolean }
+  | { type: 'action_confirm'; id: string; summary: string }
+  | { type: 'action_result'; id: string; text: string; ok: boolean; status: 'done' | 'declined' | 'expired' }
   | { type: 'transcript'; text: string }
   | { type: 'assistant_message'; reply_id: number; text: string; memories_used: number }
   | { type: 'audio_chunk'; reply_id: number; index: number; mime: string; data: string }
@@ -50,6 +54,7 @@ export interface EnvironmentInfo {
   tts_model: string
   vision_model: string
   vision: boolean
+  pc_control: boolean
   voice_id_set: boolean
   voice_max_chars: number
   keys: Record<string, boolean>
@@ -95,6 +100,8 @@ export type ClientMessage =
   | { type: 'camera_frame'; image: string; look: boolean }
   // live mode: watch continuously (the browser sends a frame when the picture changes)
   | { type: 'live_mode'; enabled: boolean }
+  // your Yes/No on a risky PC action
+  | { type: 'confirm_action'; id: string; approved: boolean }
   | { type: 'live_frame'; image: string }
   | { type: 'set_voice'; enabled: boolean }
   | { type: 'stop_speech' }
@@ -120,8 +127,13 @@ export type ConnectionStatus = 'connecting' | 'online' | 'offline'
 export interface ChatMessage {
   id: number
   // 'notice' = small neutral info line (memory saved, reconnected...)
-  role: 'user' | 'assistant' | 'error' | 'notice'
+  // 'action' = something SAKI did on the PC; 'confirm' = a Yes/No card
+  role: 'user' | 'assistant' | 'error' | 'notice' | 'action' | 'confirm'
   text: string
+  ok?: boolean                    // action: did it work?
+  actionId?: string               // confirm: which action
+  status?: 'pending' | 'sending' | 'done' | 'declined' | 'expired'   // confirm
+  result?: string                 // confirm: what happened after Yes/No
   // The camera frame SAKI looked at for this message (a data: URL).
   // Kept in the browser's memory only, never saved.
   image?: string

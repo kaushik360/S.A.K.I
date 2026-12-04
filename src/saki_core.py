@@ -92,7 +92,8 @@ class SakiSession:
 
     def chat(self, user_message: str, extract: bool = True,
              vision_notes: Optional[str] = None, camera_on: bool = False,
-             live_notes: Optional[str] = None) -> ChatResult:
+             live_notes: Optional[str] = None,
+             tools: Optional[List[Dict]] = None, run_tool=None) -> ChatResult:
         """
         Run one chat turn: retrieve memories -> ask AI -> update history
         -> (optionally) extract new memories.
@@ -106,6 +107,7 @@ class SakiSession:
         camera_on: the user's camera is on (even if she didn't look).
         live_notes: live mode's latest glance, used when she didn't look for
         this message (a fresh look is more specific, so it wins).
+        tools / run_tool: PC control (see pc_control.py and ai_handler.py).
         """
         user_message = (user_message or "").strip()
         if not user_message:
@@ -132,6 +134,8 @@ class SakiSession:
             vision_notes=notes,
             vision_kind=kind,
             camera_on=camera_on,
+            tools=tools,
+            run_tool=run_tool,
         )
 
         # Reasoning models can return None or "" if they run out of tokens.

@@ -158,6 +158,18 @@ export function useSakiSocket() {
           case 'transcript':
             addMessage('user', `🎤 ${msg.text}`)
             break
+          case 'action':
+            setMessages(prev => [...prev, { id: nextId.current++, role: 'action', text: msg.text, ok: msg.ok }])
+            break
+          case 'action_confirm':
+            setMessages(prev => [...prev, {
+              id: nextId.current++, role: 'confirm', text: msg.summary, actionId: msg.id, status: 'pending',
+            }])
+            break
+          case 'action_result':
+            setMessages(prev => prev.map(m => m.role === 'confirm' && m.actionId === msg.id
+              ? { ...m, status: msg.status, ok: msg.ok, result: msg.text } : m))
+            break
           case 'live_state':
             liveEnabledRef.current = msg.enabled
             setLiveEnabled(msg.enabled)
@@ -325,6 +337,13 @@ export function useSakiSocket() {
     return true
   }
 
+  /** Your Yes/No on a risky PC action's card. The server answers with action_result. */
+  const confirmAction = (actionId: string, approved: boolean) => {
+    if (!send({ type: 'confirm_action', id: actionId, approved })) return
+    setMessages(prev => prev.map(m => m.role === 'confirm' && m.actionId === actionId
+      ? { ...m, status: 'sending' } : m))
+  }
+
   /** Live mode on/off. The server confirms with live_state. */
   const setLive = useCallback((enabled: boolean) => {
     const ws = wsRef.current
@@ -406,7 +425,7 @@ export function useSakiSocket() {
   return {
     messages, status, sakiState, speaking,
     voiceEnabled, voiceAvailable, sttAvailable, visionAvailable,
-    liveEnabled, liveGlances, liveRemaining, setLive, sendLiveFrame,
+    liveEnabled, liveGlances, liveRemaining, setLive, sendLiveFrame, confirmAction,
     memoryStats, memories, conversations, logs, environment,
     sendMessage, sendAudio, setVoice, stopSpeaking, clearChat,
     refreshMemories, deleteMemory, refreshConversations, saveConversation, loadConversation,

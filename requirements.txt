@@ -12,6 +12,12 @@ sounddevice==0.4.6
 numpy==1.26.4
 keyboard==0.13.5
 
+# PC control (src/pc_control.py): windows, processes, volume
+psutil==7.2.1
+pywin32==311
+pycaw==20251023
+comtypes==1.4.14
+
 # API server (bridge to the React frontend)
 fastapi==0.136.1
 uvicorn==0.44.0

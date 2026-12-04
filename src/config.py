@@ -71,6 +71,12 @@ class Config:
     LIVE_MIN_SECONDS = 10
     LIVE_RESERVE = 100
 
+    # PC control (src/pc_control.py): open/close apps, browser tabs, volume,
+    # media, folders, power. PC_CONTROL=off in .env turns it off.
+    PC_CONTROL = os.getenv("PC_CONTROL", "on").strip().lower() not in ("off", "false", "0", "no")
+    # How long a Yes/No card for a risky action stays valid.
+    ACTION_CONFIRM_SECONDS = 120
+
     # SAKI Personality
     SAKI_NAME = "SAKI"
     SYSTEM_PROMPT = textwrap.dedent("""

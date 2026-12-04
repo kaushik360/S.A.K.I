@@ -367,6 +367,23 @@ body {
   background: color-mix(in srgb, var(--bad) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
 }
+/* PC control: what SAKI did, and Yes/No cards for risky actions */
+.bubble-action {
+  align-self: flex-start; max-width: 96%; padding: 5px 10px; font-size: 12px;
+  font-family: var(--mono); color: var(--text-dim);
+  background: var(--accent-soft); border-radius: 8px;
+}
+.bubble-action[data-ok='false'] { color: var(--warn); }
+.bubble-confirm {
+  align-self: stretch; padding: 10px 12px; font-size: 13px;
+  border: 1px solid var(--warn); border-radius: 12px; background: var(--bubble-saki);
+}
+.bubble-confirm[data-status='done'], .bubble-confirm[data-status='declined'],
+.bubble-confirm[data-status='expired'] { border-color: var(--border); }
+.confirm-text { line-height: 1.45; }
+.confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.confirm-result { margin-top: 6px; font-size: 12px; color: var(--text-dim); }
+.confirm-result[data-ok='true'] { color: var(--ok); }
 .bubble-notice {
   align-self: center; max-width: 96%; padding: 4px 10px; font-size: 12px;
   color: var(--text-dim); background: var(--accent-soft); border-radius: 999px;

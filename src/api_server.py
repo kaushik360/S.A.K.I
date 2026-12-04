@@ -29,6 +29,8 @@ MESSAGE FORMAT
         {"type": "camera_frame", "image": "<base64 JPEG>", "look": false}
                                                 sent right BEFORE a voice recording:
                                                 the frame for that spoken message
+        {"type": "confirm_action", "id": "ab12", "approved": true}
+                                                your Yes/No on a risky PC action -> action_result
         {"type": "live_mode", "enabled": true}  live mode on/off -> live_state
         {"type": "live_frame", "image": "<base64 JPEG>"}
                                                 live mode: the picture changed. Glanced
@@ -55,6 +57,10 @@ MESSAGE FORMAT
         {"type": "live_state", "enabled": true, "reason": "..."}   live mode confirmed /
                                                 switched off (reason says why, if not asked)
         {"type": "live_seen", "remaining": 840} a live glance finished (requests left today)
+        {"type": "action", "text": "Opened Spotify", "ok": true}   SAKI did something on the PC
+        {"type": "action_confirm", "id": "ab12", "summary": "Close 2 windows: ...?"}
+                                                a risky action waits for your Yes/No
+        {"type": "action_result", "id": "ab12", "text": "...", "ok": true, "status": "done" | "declined" | "expired"}
         {"type": "transcript", "text": "what you said"}
         {"type": "assistant_message", "reply_id": 3, "text": "...", "memories_used": 2}
         {"type": "audio_chunk", "reply_id": 3, "index": 0,
@@ -94,6 +100,7 @@ for _stream in (sys.stdout, sys.stderr):
 import asyncio
 import base64
 import json
+import time
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager
@@ -108,6 +115,8 @@ from conversation_manager import ConversationManager
 from memory_manager import MemoryManager
 from saki_core import SakiSession
 from vision import Vision, decode_image, wants_to_look
+import pc_control
+from pc_control import ActionError
 from voice_service import SpeechToText, TextToSpeech, prepare_speech
 
 
@@ -210,6 +219,10 @@ async def lifespan(app: FastAPI):
     app.state.tts = voice["tts"]
     app.state.stt = voice["stt"]
     app.state.vision = build_vision()
+    # PC control: the actions SAKI may take (None = turned off in .env).
+    app.state.pc_tools = pc_control.tool_specs() if Config.PC_CONTROL else None
+    if app.state.pc_tools:
+        pc_control.warm_up()   # read the Start menu app list in the background
     # Only one memory extraction at a time may write the memory file.
     # (Chat replies don't write memories, so they don't need this lock.)
     app.state.memory_lock = asyncio.Lock()
@@ -220,7 +233,8 @@ async def lifespan(app: FastAPI):
     print(f"   WebSocket: ws://{HOST}:{PORT}/ws")
     print(f"   Voice output: {'on' if app.state.tts else 'off'} | "
           f"Voice input: {'on' if app.state.stt else 'off'} | "
-          f"Vision: {'on' if app.state.vision else 'off'}\n")
+          f"Vision: {'on' if app.state.vision else 'off'} | "
+          f"PC control: {'on' if app.state.pc_tools else 'off'}\n")
 
     yield
 
@@ -320,8 +334,11 @@ async def chat_socket(ws: WebSocket):
     #                 voice recording; used once, then cleared
     #   live        - live mode on? live_notes = latest glance (text only),
     #                 live_busy = a glance is running, live_last = when it started
+    #   pending_actions - risky PC actions waiting for the user's Yes/No:
+    #                 id -> (name, args, summary, time asked)
     conn = {"open": True, "voice": False, "reply_id": 0, "speaking_id": None, "frame": None,
-            "live": False, "live_notes": None, "live_busy": False, "live_last": 0.0}
+            "live": False, "live_notes": None, "live_busy": False, "live_last": 0.0,
+            "pending_actions": {}, "acted_last_turn": False}
     session_id = uuid.uuid4().hex[:8]
     app.state.connections += 1
     print(f"🔌 Client connected   [{session_id}] ({app.state.connections} open)")
@@ -392,6 +409,7 @@ def environment_info() -> dict:
         "voice_output": app.state.tts is not None,
         "voice_input": app.state.stt is not None,
         "vision": app.state.vision is not None,
+        "pc_control": app.state.pc_tools is not None,
         "server": f"http://{HOST}:{PORT}",
         "allowed_origins": ALLOWED_ORIGINS,
         "python": sys.version.split()[0],
@@ -502,6 +520,9 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
         messages = [{"role": m["role"], "content": m["content"]}
                     for m in session.history if m.get("role") in ("user", "assistant")]
         await send(ws, "conversation_loaded", filename=filename, messages=messages)
+
+    elif msg_type == "confirm_action":
+        await handle_confirm(ws, conn, msg.get("id"), msg.get("approved") is True)
 
     elif msg_type == "live_mode":
         enabled = bool(msg.get("enabled"))
@@ -618,13 +639,27 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
         camera_on = frame is not None and app.state.vision is not None
         del frame  # the image isn't needed any more: don't keep it in memory
         live_notes = conn["live_notes"] if conn["live"] else None
+        actions: list = []     # what SAKI did / wants to do on the PC this turn
+        # Tools only when the message sounds like a PC request, or right after
+        # an action ("and louder", "close it too"): keeps ordinary chat small.
+        use_tools = bool(app.state.pc_tools) and (pc_control.wants_pc_action(text) or conn["acted_last_turn"])
+        tools = app.state.pc_tools if use_tools else None
+        run_tool = make_tool_runner(conn, actions) if use_tools else None
         await send(ws, "status", state="thinking")
         # session.chat is ordinary (blocking) code that waits on Groq
         # for seconds. to_thread runs it on a helper thread so the
         # server stays responsive to other connections meanwhile.
         # extract=False: memories are extracted in the background below.
         result = await asyncio.to_thread(session.chat, text, False, notes,
-                                         camera_on or conn["live"], live_notes)
+                                         camera_on or conn["live"], live_notes,
+                                         tools, run_tool)
+        conn["acted_last_turn"] = bool(actions)
+        # Show what she did (and Yes/No cards) before her reply.
+        for entry in actions:
+            if entry["kind"] == "confirm":
+                await send(ws, "action_confirm", id=entry["id"], summary=entry["summary"])
+            else:
+                await send(ws, "action", text=entry["text"], ok=entry["ok"])
     except Exception as e:
         log_event("error", "chat", f"Chat turn failed: {e}")
         await send(ws, "error", message="Something went wrong on SAKI's side.")
@@ -675,6 +710,69 @@ def start_background_extraction(ws: WebSocket, session: SakiSession, conn: dict,
             await safe_send(ws, conn, "memory_update", stored=stored)
 
     run_in_background(run())
+
+
+# ---------------------------------------------------------------------- #
+# PC control (see pc_control.py)
+# ---------------------------------------------------------------------- #
+
+MAX_PENDING_ACTIONS = 5
+
+
+def make_tool_runner(conn: dict, actions: list):
+    """
+    The function the chat model's tool calls go through, for ONE chat turn.
+    Runs on the chat's helper thread. Safe actions run now; risky ones are
+    only written down, and the user gets a Yes/No card (handle_confirm).
+    Every action is recorded in `actions` (shown in the chat) and in the logs.
+    """
+    def run_tool(name: str, args) -> str:
+        try:
+            if pc_control.is_risky(name):
+                summary = pc_control.preview(name, args)
+                pending = conn["pending_actions"]
+                while len(pending) >= MAX_PENDING_ACTIONS:      # drop the oldest
+                    pending.pop(next(iter(pending)))
+                action_id = uuid.uuid4().hex[:8]
+                pending[action_id] = (name, args, summary, time.monotonic())
+                actions.append({"kind": "confirm", "id": action_id, "summary": summary})
+                return (f"Not done yet: a Yes/No card now asks the user \"{summary}\". "
+                        "Tell them to tap Yes if they want it. Don't say it's done.")
+            result = pc_control.run(name, args)
+            log_event("info", "pc control", result)
+            actions.append({"kind": "done", "text": result, "ok": True})
+            return result
+        except ActionError as e:
+            log_event("warning", "pc control", f"{name}: {e}")
+            actions.append({"kind": "done", "text": str(e), "ok": False})
+            return f"Couldn't do it: {e}"
+    return run_tool
+
+
+async def handle_confirm(ws: WebSocket, conn: dict, action_id, approved: bool):
+    """The user tapped Yes or No on a risky action's card."""
+    entry = conn["pending_actions"].pop(action_id, None) if isinstance(action_id, str) else None
+    if entry is None:
+        await send(ws, "action_result", id=action_id, ok=False, status="expired",
+                   text="That request is no longer valid")
+        return
+    name, args, summary, asked_at = entry
+    if time.monotonic() - asked_at > Config.ACTION_CONFIRM_SECONDS:
+        await send(ws, "action_result", id=action_id, ok=False, status="expired",
+                   text="That request expired. Ask SAKI again.")
+        return
+    if not approved:
+        log_event("info", "pc control", f"Declined: {summary}")
+        await send(ws, "action_result", id=action_id, ok=False, status="declined", text="Okay, I won't.")
+        return
+    try:
+        result = await asyncio.to_thread(pc_control.run, name, args)
+        ok = True
+        log_event("info", "pc control", f"{result} (confirmed by the user)")
+    except ActionError as e:
+        result, ok = str(e), False
+        log_event("warning", "pc control", f"{name}: {e}")
+    await send(ws, "action_result", id=action_id, ok=ok, status="done", text=result)
 
 
 def live_budget_low() -> bool:

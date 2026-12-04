@@ -82,6 +82,28 @@ function ChatView() {
               }}>{m.text}</Markdown>
             </div>
           )
+          : m.role === 'action' ? (
+            /* Something SAKI did on the PC */
+            <div key={m.id} className="bubble bubble-action" data-ok={m.ok}>
+              {m.ok ? '⚙️' : '⚠️'} {m.text}
+            </div>
+          )
+          : m.role === 'confirm' ? (
+            /* A risky PC action waiting for your Yes/No (only your tap runs it) */
+            <div key={m.id} className="bubble bubble-confirm" data-status={m.status}>
+              <div className="confirm-text">🛡️ {m.text}</div>
+              {m.status === 'pending' || m.status === 'sending' ? (
+                <div className="confirm-buttons">
+                  <button className="btn" disabled={m.status === 'sending'}
+                          onClick={() => m.actionId && saki.confirmAction(m.actionId, false)}>No</button>
+                  <button className="btn btn-primary" disabled={m.status === 'sending'}
+                          onClick={() => m.actionId && saki.confirmAction(m.actionId, true)}>Yes</button>
+                </div>
+              ) : (
+                <div className="confirm-result" data-ok={m.ok}>{m.ok ? '✅' : m.status === 'declined' ? '✋' : '⚠️'} {m.result}</div>
+              )}
+            </div>
+          )
           : (
             <div key={m.id} className={`bubble bubble-${m.role}`}>
               {/* The camera frame SAKI looked at (browser memory only, never saved). */}
@@ -302,6 +324,11 @@ function EnvironmentView() {
           <InfoBox items={[
             ['Vision', env.vision ? 'Available' : 'Unavailable', env.vision ? 'c-ok' : 'c-bad'],
             ['Vision model', env.vision_model],
+          ]} />
+          <div className="muted">PC control</div>
+          <InfoBox items={[
+            ['PC control', env.pc_control ? 'On (apps, tabs, volume, power)' : 'Off', env.pc_control ? 'c-ok' : 'c-bad'],
+            ['Asks first for', 'Closing apps, sleep, restart, shut down'],
           ]} />
           <div className="muted">API keys (.env): values are never shown</div>
           <InfoBox items={Object.entries(env.keys).map(([name, set]) =>
