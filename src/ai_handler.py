@@ -49,7 +49,8 @@ class AIHandler:
         
         print(f"🧠 AI Handler initialized with model: {self.model}")
     
-    def get_response(self, user_message, conversation_history=None, memories=None):
+    def get_response(self, user_message, conversation_history=None, memories=None,
+                     vision_notes=None, vision_kind="now", camera_on=False):
         """
         Send a message to the AI and get a response.
         
@@ -57,7 +58,14 @@ class AIHandler:
             user_message (str): What the user just typed
             conversation_history (list): Previous messages for context (optional)
             memories (list): Relevant long-term memories (optional)
-        
+            vision_notes (str): What SAKI sees through the user's camera (optional,
+                written by vision.py)
+            vision_kind (str): "now" = she looked for this message;
+                "earlier" = notes from a look a moment ago (follow-up questions);
+                "live" = live mode's latest glance (updated every few seconds)
+            camera_on (bool): the user's camera is on, but she didn't look this
+                time (so she shouldn't claim she can't see at all)
+
         Returns:
             str: The AI's response, or None on error
         """
@@ -75,6 +83,31 @@ class AIHandler:
         # Clock: the model has no idea what time it is, so tell it on every
         # message (this computer's local time = the user's time).
         system_content += "\n\n" + current_time_line()
+
+        # Vision: notes from SAKI's "eyes" (the camera), see vision.py.
+        if vision_notes and vision_kind == "live":
+            system_content += (
+                "\n\n## What you can see through the user's camera (live view, a few seconds old):\n"
+                f"{vision_notes}\n"
+                "You are watching live. Use this only when it's relevant or the user asks; "
+                "don't describe it unprompted. Talk as if you see it with your own eyes, "
+                "and never mention notes or images."
+            )
+        elif vision_notes:
+            heading = ("## What you can see right now through the user's camera"
+                       if vision_kind == "now" else
+                       "## What you saw through the user's camera a moment ago")
+            system_content += (
+                f"\n\n{heading}:\n{vision_notes}\n"
+                "Talk about it naturally, as if you saw it with your own eyes. "
+                "Don't mention notes, cameras or images unless the user does."
+            )
+        elif camera_on:
+            system_content += (
+                "\n\nThe user's camera is on, but you didn't look this time. If they "
+                "want you to see something, tell them to press the eye (Look) button "
+                "or ask you to look. Never claim you can't see at all."
+            )
 
         # Build the messages list
         # This tells the AI: "Here's who you are, here's the conversation so far"

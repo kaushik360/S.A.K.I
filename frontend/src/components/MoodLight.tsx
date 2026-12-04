@@ -25,7 +25,7 @@ function MoodLight({ signals }: { signals: AvatarSignals }) {
     const s = signalsRef.current
     const t = state.clock.elapsedTime
     const mood: keyof typeof MOODS =
-      s.listening || s.sakiState === 'transcribing' ? 'listening'
+      s.listening || s.sakiState === 'transcribing' || s.sakiState === 'looking' ? 'listening'
       : s.speaking ? 'speaking'
       : s.sakiState === 'thinking' ? 'thinking'
       : 'idle'

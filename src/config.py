@@ -59,6 +59,18 @@ class Config:
         "The user is talking to SAKI, their personal AI companion."
     )
     
+    # Vision (camera) - a vision model on Groq looks at camera frames for SAKI
+    # (see src/vision.py). Empty VISION_MODEL in .env turns vision off.
+    VISION_MODEL = os.getenv("VISION_MODEL", "qwen/qwen3.8-27b").strip()
+    VISION_MAX_TOKENS = 1000   # generous, in case the model thinks before answering
+    # Live mode (camera watching continuously). The browser only sends a frame
+    # when the picture changed; the server also allows at most one glance per
+    # LIVE_MIN_SECONDS, and pauses live mode when fewer than LIVE_RESERVE
+    # requests are left for today (kept for questions). Groq's free tier
+    # allowed this model 1000 requests/day and 8000 tokens/minute (Dec 2026).
+    LIVE_MIN_SECONDS = 10
+    LIVE_RESERVE = 100
+
     # SAKI Personality
     SAKI_NAME = "SAKI"
     SYSTEM_PROMPT = textwrap.dedent("""

@@ -82,11 +82,19 @@ function ChatView() {
               }}>{m.text}</Markdown>
             </div>
           )
-          : <div key={m.id} className={`bubble bubble-${m.role}`}>{m.text}</div>)}
+          : (
+            <div key={m.id} className={`bubble bubble-${m.role}`}>
+              {/* The camera frame SAKI looked at (browser memory only, never saved). */}
+              {m.image && <img className="bubble-image" src={m.image} alt="What SAKI saw through your camera" />}
+              {m.text}
+            </div>
+          ))}
         {busy && (
           <div className="bubble bubble-assistant typing"
-               aria-label={saki.sakiState === 'transcribing' ? 'Transcribing your voice' : 'SAKI is thinking'}>
+               aria-label={saki.sakiState === 'transcribing' ? 'Transcribing your voice'
+                 : saki.sakiState === 'looking' ? 'SAKI is looking' : 'SAKI is thinking'}>
             {saki.sakiState === 'transcribing' && <em>Transcribing</em>}
+            {saki.sakiState === 'looking' && <em>👁 Looking</em>}
             <span /><span /><span />
           </div>
         )}
@@ -289,6 +297,11 @@ function EnvironmentView() {
             ['Voice input', env.voice_input ? 'Available' : 'Unavailable', env.voice_input ? 'c-ok' : 'c-bad'],
             ['Speech-to-text model', env.stt_model],
             ['Language', env.stt_language],
+          ]} />
+          <div className="muted">Vision (camera)</div>
+          <InfoBox items={[
+            ['Vision', env.vision ? 'Available' : 'Unavailable', env.vision ? 'c-ok' : 'c-bad'],
+            ['Vision model', env.vision_model],
           ]} />
           <div className="muted">API keys (.env): values are never shown</div>
           <InfoBox items={Object.entries(env.keys).map(([name, set]) =>

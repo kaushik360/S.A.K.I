@@ -75,6 +75,7 @@ export function StatusBar() {
     : saki.status === 'connecting' ? ['Connecting…', 'c-warn']
     : recorder.recording ? ['Listening…', 'c-ok']
     : saki.sakiState === 'transcribing' ? ['Transcribing…', 'c-accent']
+    : saki.sakiState === 'looking' ? ['Looking…', 'c-accent']
     : saki.sakiState === 'thinking' ? ['Thinking…', 'c-accent']
     : saki.speaking ? ['Speaking…', 'c-accent']
     : ['Ready', 'c-accent']

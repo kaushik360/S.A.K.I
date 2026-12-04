@@ -76,11 +76,23 @@ class SakiSession:
 
         self.history: List[Dict] = []
 
+        # Vision (see vision.py). Notes from the last look are kept for a few
+        # more turns so follow-ups work ("and what colour is it?"). They live
+        # only here, never in self.history, so they are never saved to disk.
+        self.seen_notes: Optional[str] = None
+        self.seen_turns_left = 0
+        self.last_turn_looked = False
+
+    # How many follow-up messages still get the notes from the last look.
+    SEEN_FOLLOW_UP_TURNS = 2
+
     # ------------------------------------------------------------------ #
     # Chat
     # ------------------------------------------------------------------ #
 
-    def chat(self, user_message: str, extract: bool = True) -> ChatResult:
+    def chat(self, user_message: str, extract: bool = True,
+             vision_notes: Optional[str] = None, camera_on: bool = False,
+             live_notes: Optional[str] = None) -> ChatResult:
         """
         Run one chat turn: retrieve memories -> ask AI -> update history
         -> (optionally) extract new memories.
@@ -88,6 +100,12 @@ class SakiSession:
         extract=False lets a caller skip extraction here and run
         extract_memories() itself later (e.g. in the background, so the
         reply reaches the user faster - planned for Stage 4).
+
+        vision_notes: what SAKI sees through the camera for THIS message
+        (written by vision.py). None = she didn't look this time.
+        camera_on: the user's camera is on (even if she didn't look).
+        live_notes: live mode's latest glance, used when she didn't look for
+        this message (a fresh look is more specific, so it wins).
         """
         user_message = (user_message or "").strip()
         if not user_message:
@@ -95,10 +113,25 @@ class SakiSession:
 
         memories = self.memory.get_relevant_memories(user_message)
 
+        # A fresh look, else notes from a recent look (follow-up questions),
+        # else live mode's latest glance.
+        notes, kind = vision_notes, "now"
+        if notes:
+            self.seen_notes, self.seen_turns_left = notes, self.SEEN_FOLLOW_UP_TURNS
+        elif self.seen_notes and self.seen_turns_left > 0:
+            notes, kind = self.seen_notes, "earlier"
+            self.seen_turns_left -= 1
+        elif live_notes:
+            notes, kind = live_notes, "live"
+        self.last_turn_looked = bool(vision_notes)
+
         reply = self.ai.get_response(
             user_message=user_message,
             conversation_history=self.history,
             memories=memories,
+            vision_notes=notes,
+            vision_kind=kind,
+            camera_on=camera_on,
         )
 
         # Reasoning models can return None or "" if they run out of tokens.
@@ -109,7 +142,7 @@ class SakiSession:
                 memories_used=memories,
             )
 
-        stored = self.extract_memories(user_message, reply) if extract else 0
+        stored = self.extract_memories(user_message, self.reply_for_memory(reply)) if extract else 0
 
         self._append_to_history(user_message, reply)
 
@@ -129,6 +162,19 @@ class SakiSession:
     def clear(self):
         """Start a fresh conversation (memories are kept)."""
         self.history = []
+        self._forget_seen()
+
+    def _forget_seen(self):
+        self.seen_notes, self.seen_turns_left, self.last_turn_looked = None, 0, False
+
+    # Stands in for SAKI's reply when memories are extracted from a turn in
+    # which she looked through the camera: her reply describes the image, and
+    # what the camera happened to show must not become a permanent memory.
+    # The user's own words are still used.
+    VISION_REPLY_PLACEHOLDER = "(SAKI answered using the camera; her reply is not used for memories.)"
+
+    def reply_for_memory(self, reply: str) -> str:
+        return self.VISION_REPLY_PLACEHOLDER if self.last_turn_looked else reply
 
     # ------------------------------------------------------------------ #
     # Memory
@@ -147,7 +193,7 @@ class SakiSession:
         assistant_msg = self.history[-1]["content"]
         if not user_msg or not assistant_msg:
             return 0
-        return self.extract_memories(user_msg, assistant_msg, force=force)
+        return self.extract_memories(user_msg, self.reply_for_memory(assistant_msg), force=force)
 
     def list_memories(self, category: Optional[str] = None) -> List[Dict]:
         return self.memory.list_all_memories(category)
@@ -204,6 +250,7 @@ class SakiSession:
         """Replace current history with a saved one. Returns message count."""
         self._check_filename(filename)
         self.history = self.conversations.load_conversation(filename)
+        self._forget_seen()
         return len(self.history)
 
     def delete_conversation(self, filename: str) -> bool:

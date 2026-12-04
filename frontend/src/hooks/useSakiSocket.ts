@@ -14,6 +14,12 @@ import type {
   ServerMessage,
 } from '../types/chat'
 
+/** A camera frame to send with a message: base64 JPEG + whether Look was pressed. */
+export interface CameraFrame {
+  image: string
+  look: boolean
+}
+
 /**
  * Owns the WebSocket connection to the Python backend (src/api_server.py).
  *
@@ -38,6 +44,12 @@ export function useSakiSocket() {
   const [voiceEnabled, setVoiceEnabled] = useState(false)
   const [voiceAvailable, setVoiceAvailable] = useState(false)
   const [sttAvailable, setSttAvailable] = useState(false)
+  const [visionAvailable, setVisionAvailable] = useState(false)
+  // Live mode (camera watching continuously); liveGlances counts glances this session.
+  const [liveEnabled, setLiveEnabled] = useState(false)
+  const [liveGlances, setLiveGlances] = useState(0)
+  const [liveRemaining, setLiveRemaining] = useState<number | null>(null)
+  const liveEnabledRef = useRef(false)
   const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null)
   const [memories, setMemories] = useState<MemoryItem[]>([])
   const [conversations, setConversations] = useState<SavedConversation[]>([])
@@ -52,6 +64,9 @@ export function useSakiSocket() {
   const nextId = useRef(1)
   const voiceEnabledRef = useRef(false)
   const playerRef = useRef<AudioQueue | null>(null)
+  // The camera frame sent with the latest message (data: URL). It is shown
+  // in that message's bubble only if the server says SAKI looked at it.
+  const pendingImageRef = useRef<string | null>(null)
 
   const addMessage = useCallback((role: ChatMessage['role'], text: string) => {
     setMessages(prev => [...prev, { id: nextId.current++, role, text }])
@@ -111,6 +126,7 @@ export function useSakiSocket() {
           case 'connected':
             setVoiceAvailable(msg.voice_available)
             setSttAvailable(msg.stt_available)
+            setVisionAvailable(msg.vision_available)
             // A reconnect creates a NEW session on the server, so its
             // short-term history is empty. Long-term memories are kept.
             if (hadSession) {
@@ -120,6 +136,13 @@ export function useSakiSocket() {
             // Fill the Memory / Conversations panels with real data.
             for (const type of ['get_memory_stats', 'list_memories', 'list_conversations', 'get_logs', 'get_environment'] as const) {
               ws.send(JSON.stringify({ type } satisfies ClientMessage))
+            }
+            // The new server session starts with live mode off too: re-apply it.
+            if (liveEnabledRef.current && msg.vision_available) {
+              ws.send(JSON.stringify({ type: 'live_mode', enabled: true } satisfies ClientMessage))
+            } else {
+              liveEnabledRef.current = false
+              setLiveEnabled(false)
             }
             // The new server session starts with voice off: re-apply the choice.
             if (voiceEnabledRef.current && msg.voice_available) {
@@ -135,6 +158,32 @@ export function useSakiSocket() {
           case 'transcript':
             addMessage('user', `🎤 ${msg.text}`)
             break
+          case 'live_state':
+            liveEnabledRef.current = msg.enabled
+            setLiveEnabled(msg.enabled)
+            if (msg.reason) addMessage('notice', `👁 ${msg.reason}`)
+            break
+          case 'live_seen':
+            setLiveGlances(n => n + 1)
+            setLiveRemaining(msg.remaining)
+            break
+          case 'looked': {
+            // Show the frame SAKI saw in the latest user bubble.
+            const image = pendingImageRef.current
+            pendingImageRef.current = null
+            if (!image) break
+            setMessages(prev => {
+              for (let i = prev.length - 1; i >= 0; i--) {
+                if (prev[i].role === 'user') {
+                  const next = prev.slice()
+                  next[i] = { ...prev[i], image }
+                  return next
+                }
+              }
+              return prev
+            })
+            break
+          }
           case 'assistant_message':
             player.begin(msg.reply_id)
             addMessage('assistant', msg.text)
@@ -244,26 +293,56 @@ export function useSakiSocket() {
     return true
   }
 
-  /** Send a chat message. Returns false if it couldn't be sent (offline / empty). */
-  const sendMessage = (text: string): boolean => {
+  /**
+   * Send a chat message. Returns false if it couldn't be sent (offline / empty).
+   * frame: the current camera frame (base64 JPEG) when the camera is on;
+   * look: the Look button was pressed (otherwise the server decides).
+   */
+  const sendMessage = (text: string, frame?: CameraFrame): boolean => {
     const trimmed = text.trim()
     if (!trimmed) return false
-    if (!send({ type: 'user_message', text: trimmed })) return false
+    const msg: ClientMessage = frame
+      ? { type: 'user_message', text: trimmed, image: frame.image, look: frame.look }
+      : { type: 'user_message', text: trimmed }
+    if (!send(msg)) return false
+    pendingImageRef.current = frame ? `data:image/jpeg;base64,${frame.image}` : null
     player.stop()                  // a new question interrupts SAKI's speech
     player.unlock()                // we're inside a user gesture: start the audio meter
     addMessage('user', trimmed)
     return true
   }
 
-  /** Send a microphone recording (as a binary WebSocket frame). */
-  const sendAudio = (audio: Blob): boolean => {
+  /** Send a microphone recording (as a binary WebSocket frame), with the camera frame if any. */
+  const sendAudio = (audio: Blob, frame?: CameraFrame): boolean => {
     const ws = openSocket()
     if (!ws) return false
     player.stop()
     player.unlock()
+    // The frame goes first; the server pairs it with the recording that follows.
+    if (frame) ws.send(JSON.stringify({ type: 'camera_frame', ...frame } satisfies ClientMessage))
+    pendingImageRef.current = frame ? `data:image/jpeg;base64,${frame.image}` : null
     ws.send(audio)
     return true
   }
+
+  /** Live mode on/off. The server confirms with live_state. */
+  const setLive = useCallback((enabled: boolean) => {
+    const ws = wsRef.current
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'live_mode', enabled } satisfies ClientMessage))
+    } else if (!enabled) {
+      liveEnabledRef.current = false
+      setLiveEnabled(false)
+    }
+  }, [])
+
+  /** Live mode: the picture changed, send it (the server may skip it to stay in rate limits). */
+  const sendLiveFrame = useCallback((image: string) => {
+    const ws = wsRef.current
+    if (ws && ws.readyState === WebSocket.OPEN && liveEnabledRef.current) {
+      ws.send(JSON.stringify({ type: 'live_frame', image } satisfies ClientMessage))
+    }
+  }, [])
 
   /** Turn spoken replies on or off. The server confirms with voice_state. */
   const setVoice = (enabled: boolean) => {
@@ -326,7 +405,8 @@ export function useSakiSocket() {
 
   return {
     messages, status, sakiState, speaking,
-    voiceEnabled, voiceAvailable, sttAvailable,
+    voiceEnabled, voiceAvailable, sttAvailable, visionAvailable,
+    liveEnabled, liveGlances, liveRemaining, setLive, sendLiveFrame,
     memoryStats, memories, conversations, logs, environment,
     sendMessage, sendAudio, setVoice, stopSpeaking, clearChat,
     refreshMemories, deleteMemory, refreshConversations, saveConversation, loadConversation,

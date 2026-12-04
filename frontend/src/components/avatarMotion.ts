@@ -101,12 +101,16 @@ export class AvatarMotion {
     const userRaw = s.listening ? s.getListenLevel() : 0
     this.userLevel += (userRaw - this.userLevel) * ease(userRaw > this.userLevel ? 6 : 2)
 
-    // While listening she stops glancing around and looks at you.
-    this.attention += ((listening ? 1 : 0) - this.attention) * ease(3)
+    // "Looking" = she is looking at you through the camera.
+    const looking = s.sakiState === 'looking'
+
+    // While listening or looking she stops glancing around and looks at you.
+    this.attention += ((listening || looking ? 1 : 0) - this.attention) * ease(3)
 
     // Body language per state (degrees). Changes blend in over ~0.5 s.
     const target =
       listening                    ? { yaw: 0, pitch: 2, roll: -4, lean: 2 }     // lean in, head tilted
+      : looking                    ? { yaw: 0, pitch: 4, roll: 2, lean: 3.5 }    // lean closer, peer at you
       : s.sakiState === 'thinking' ? { yaw: 5, pitch: -3, roll: 3.5, lean: 0 }   // glance up/aside, tilt
       : { yaw: 0, pitch: 0, roll: 0, lean: 0 }
     const k = ease(4)

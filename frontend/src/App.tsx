@@ -11,6 +11,8 @@ import { RightColumn } from './components/ui/RightColumn'
 import { InputBar } from './components/ui/InputBar'
 import { useSakiSocket } from './hooks/useSakiSocket'
 import { useVoiceRecorder } from './hooks/useVoiceRecorder'
+import { useCamera } from './hooks/useCamera'
+import { useLiveVision } from './hooks/useLiveVision'
 import { useMediaQuery } from './hooks/useMediaQuery'
 import { isTypingTarget } from './utils/keyboard'
 import { CONFIG } from './config'
@@ -36,6 +38,15 @@ function App() {
   // Microphone recorder: used by the 🎤 buttons, and watched by the avatar
   // so she reacts while you talk.
   const recorder = useVoiceRecorder()
+  // Webcam: SAKI's eyes. Off until you switch it on in the message bar.
+  const camera = useCamera()
+  // Live mode: while on, SAKI keeps watching (frames sent only when the picture changes).
+  useLiveVision(camera, saki.liveEnabled, saki.sendLiveFrame)
+  // Camera switched off (or lost): live mode goes off too.
+  const { liveEnabled, setLive } = saki
+  useEffect(() => {
+    if (camera.state !== 'on' && liveEnabled) setLive(false)
+  }, [camera.state, liveEnabled, setLive])
 
   const [theme, setThemeState] = useState<Theme>(() => stored<Theme>('saki-theme', 'dark'))
   const [showGrid, setShowGridState] = useState(() => stored('saki-grid', 'on') === 'on')
@@ -100,7 +111,7 @@ function App() {
   const onModelLoaded = useCallback(() => setModelLoaded(true), [])
 
   const appState: AppState = {
-    saki, recorder, modelLoaded,
+    saki, recorder, camera, modelLoaded,
     theme, setTheme, showGrid, setShowGrid, orbit, setOrbit, showDebug, setShowDebug,
     moodLight, setMoodLight, faceAnimation, setFaceAnimation,
     activeView, setActiveView, compact,

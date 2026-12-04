@@ -22,6 +22,18 @@ MESSAGE FORMAT
 
     Browser -> server:
         {"type": "user_message", "text": "Hi SAKI"}
+        {"type": "user_message", "text": "What am I holding?",
+         "image": "<base64 JPEG>", "look": true}     camera frame (optional). SAKI looks
+                                                if look is true OR the text is about
+                                                seeing (vision.wants_to_look)
+        {"type": "camera_frame", "image": "<base64 JPEG>", "look": false}
+                                                sent right BEFORE a voice recording:
+                                                the frame for that spoken message
+        {"type": "live_mode", "enabled": true}  live mode on/off -> live_state
+        {"type": "live_frame", "image": "<base64 JPEG>"}
+                                                live mode: the picture changed. Glanced
+                                                at in the background, at most once per
+                                                Config.LIVE_MIN_SECONDS (extras are ignored)
         <binary frame>                          a voice recording (webm/ogg/mp4/wav/mp3)
         {"type": "set_voice", "enabled": true}  turn spoken replies on/off
         {"type": "stop_speech"}                 stop the current spoken reply
@@ -38,7 +50,11 @@ MESSAGE FORMAT
     Server -> browser:
         {"type": "connected", "session_id": "ab12cd34",
          "voice_available": true, "stt_available": true}
-        {"type": "status", "state": "transcribing" | "thinking" | "idle"}
+        {"type": "status", "state": "transcribing" | "looking" | "thinking" | "idle"}
+        {"type": "looked"}                      SAKI used the camera frame for this message
+        {"type": "live_state", "enabled": true, "reason": "..."}   live mode confirmed /
+                                                switched off (reason says why, if not asked)
+        {"type": "live_seen", "remaining": 840} a live glance finished (requests left today)
         {"type": "transcript", "text": "what you said"}
         {"type": "assistant_message", "reply_id": 3, "text": "...", "memories_used": 2}
         {"type": "audio_chunk", "reply_id": 3, "index": 0,
@@ -91,6 +107,7 @@ from config import Config
 from conversation_manager import ConversationManager
 from memory_manager import MemoryManager
 from saki_core import SakiSession
+from vision import Vision, decode_image, wants_to_look
 from voice_service import SpeechToText, TextToSpeech, prepare_speech
 
 
@@ -173,6 +190,18 @@ def build_voice_parts() -> dict:
     return {"tts": tts, "stt": stt}
 
 
+def build_vision():
+    """SAKI's eyes (vision.py). Optional: without it, camera frames are ignored."""
+    if not Config.VISION_MODEL:
+        log_event("info", "vision", "Vision disabled (VISION_MODEL is empty in .env)")
+        return None
+    try:
+        return Vision()
+    except Exception as e:
+        log_event("warning", "vision", f"Vision disabled: {e}")
+        return None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Runs once when the server starts (before yield) and stops (after)."""
@@ -180,6 +209,7 @@ async def lifespan(app: FastAPI):
     voice = build_voice_parts()
     app.state.tts = voice["tts"]
     app.state.stt = voice["stt"]
+    app.state.vision = build_vision()
     # Only one memory extraction at a time may write the memory file.
     # (Chat replies don't write memories, so they don't need this lock.)
     app.state.memory_lock = asyncio.Lock()
@@ -189,7 +219,8 @@ async def lifespan(app: FastAPI):
     print(f"\n🤖 SAKI API Server Started on http://{HOST}:{PORT}")
     print(f"   WebSocket: ws://{HOST}:{PORT}/ws")
     print(f"   Voice output: {'on' if app.state.tts else 'off'} | "
-          f"Voice input: {'on' if app.state.stt else 'off'}\n")
+          f"Voice input: {'on' if app.state.stt else 'off'} | "
+          f"Vision: {'on' if app.state.vision else 'off'}\n")
 
     yield
 
@@ -224,6 +255,7 @@ async def health():
         "ai_model": Config.MODEL_NAME,
         "voice": app.state.tts is not None,
         "stt": app.state.stt is not None,
+        "vision": app.state.vision is not None,
         "connections": app.state.connections,
     }
 
@@ -284,13 +316,19 @@ async def chat_socket(ws: WebSocket):
     #   reply_id    - counter; every reply gets a new number
     #   speaking_id - the reply currently being spoken (None = silent).
     #                 Changing it tells a running speech job to stop.
-    conn = {"open": True, "voice": False, "reply_id": 0, "speaking_id": None}
+    #   frame       - camera frame (bytes, mime, look) waiting for the next
+    #                 voice recording; used once, then cleared
+    #   live        - live mode on? live_notes = latest glance (text only),
+    #                 live_busy = a glance is running, live_last = when it started
+    conn = {"open": True, "voice": False, "reply_id": 0, "speaking_id": None, "frame": None,
+            "live": False, "live_notes": None, "live_busy": False, "live_last": 0.0}
     session_id = uuid.uuid4().hex[:8]
     app.state.connections += 1
     print(f"🔌 Client connected   [{session_id}] ({app.state.connections} open)")
     await send(ws, "connected", session_id=session_id,
                voice_available=app.state.tts is not None,
-               stt_available=app.state.stt is not None)
+               stt_available=app.state.stt is not None,
+               vision_available=app.state.vision is not None)
 
     try:
         while True:
@@ -349,9 +387,11 @@ def environment_info() -> dict:
         "tts_model": Config.FISH_TTS_MODEL,
         "voice_id_set": bool(Config.FISH_VOICE_ID),
         "voice_max_chars": Config.VOICE_MAX_CHARS,
+        "vision_model": Config.VISION_MODEL or "off",
         "keys": {"GROQ_API_KEY": bool(Config.GROQ_API_KEY), "FISH_API_KEY": bool(Config.FISH_API_KEY)},
         "voice_output": app.state.tts is not None,
         "voice_input": app.state.stt is not None,
+        "vision": app.state.vision is not None,
         "server": f"http://{HOST}:{PORT}",
         "allowed_origins": ALLOWED_ORIGINS,
         "python": sys.version.split()[0],
@@ -463,6 +503,26 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
                     for m in session.history if m.get("role") in ("user", "assistant")]
         await send(ws, "conversation_loaded", filename=filename, messages=messages)
 
+    elif msg_type == "live_mode":
+        enabled = bool(msg.get("enabled"))
+        reason = None
+        if enabled and app.state.vision is None:
+            enabled, reason = False, "Vision is not available on the server"
+        elif enabled and live_budget_low():
+            enabled, reason = False, live_budget_message()
+        conn["live"] = enabled
+        if not enabled:
+            conn["live_notes"] = None   # forget what live mode saw
+        await send(ws, "live_state", enabled=enabled, **({"reason": reason} if reason else {}))
+
+    elif msg_type == "live_frame":
+        start_live_glance(ws, conn, msg.get("image"))
+
+    elif msg_type == "camera_frame":
+        # The frame for the voice recording that comes next (see handle_audio).
+        image, mime = decode_image(msg.get("image"))
+        conn["frame"] = (image, mime, bool(msg.get("look"))) if image else None
+
     elif msg_type == "user_message":
         text = msg.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -471,7 +531,14 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
         if len(text) > MAX_MESSAGE_CHARS:
             await send(ws, "error", message=f"Message too long (max {MAX_MESSAGE_CHARS} characters)")
             return
-        await run_chat_turn(ws, session, conn, text)
+        frame = None
+        if msg.get("image") is not None:
+            image, mime = decode_image(msg.get("image"))
+            if image is None:
+                await send(ws, "error", message="That camera image couldn't be read (JPEG/PNG/WebP, max 3 MB)")
+                return
+            frame = (image, mime, bool(msg.get("look")))
+        await run_chat_turn(ws, session, conn, text, frame)
 
     else:
         await send(ws, "error", message=f"Unknown message type: {msg_type!r}")
@@ -479,6 +546,9 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
 
 async def handle_audio(ws: WebSocket, session: SakiSession, conn: dict, audio: bytes):
     """A voice recording arrived: transcribe it, show it, then answer it like typed text."""
+    # The camera frame sent just before this recording belongs to it only;
+    # take it now so a stale frame can never be used for a later message.
+    frame, conn["frame"] = conn["frame"], None
     if app.state.stt is None:
         await send(ws, "error", message="Voice input is not available on the server")
         return
@@ -507,19 +577,54 @@ async def handle_audio(ws: WebSocket, session: SakiSession, conn: dict, audio: b
         return
 
     await send(ws, "transcript", text=transcript)
-    await run_chat_turn(ws, session, conn, transcript[:MAX_MESSAGE_CHARS])
+    await run_chat_turn(ws, session, conn, transcript[:MAX_MESSAGE_CHARS], frame)
 
 
-async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: str):
-    """One chat turn: ask SAKI, send the reply, then extract memories / speak in the background."""
-    conn["speaking_id"] = None  # a new question interrupts the previous spoken reply
-    await send(ws, "status", state="thinking")
+async def look_if_wanted(ws: WebSocket, text: str, frame) -> str | None:
+    """
+    Decide whether SAKI uses the camera frame for this message, and if so let
+    the vision model look at it. Returns the notes, or None if she didn't look.
+    A failed look is reported but doesn't stop the reply.
+    """
+    if frame is None or app.state.vision is None:
+        return None
+    image, mime, forced = frame
+    if not (forced or wants_to_look(text)):
+        return None      # ordinary chat: the frame is simply dropped
+
+    await send(ws, "status", state="looking")
     try:
+        notes = await asyncio.to_thread(app.state.vision.look, image, mime, text)
+    except Exception as e:
+        log_event("error", "vision", f"Looking at the camera failed: {e}")
+        message = ("Vision rate limit reached, answering without looking" if "429" in str(e)
+                   else "SAKI couldn't look this time, answering without the camera")
+        await send(ws, "error", message=message)
+        return None
+    if notes:
+        await send(ws, "looked")
+    return notes
+
+
+async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: str, frame=None):
+    """
+    One chat turn: (look through the camera if wanted), ask SAKI, send the
+    reply, then extract memories / speak in the background.
+    frame = (image bytes, mime type, look pressed) or None.
+    """
+    conn["speaking_id"] = None  # a new question interrupts the previous spoken reply
+    try:
+        notes = await look_if_wanted(ws, text, frame)
+        camera_on = frame is not None and app.state.vision is not None
+        del frame  # the image isn't needed any more: don't keep it in memory
+        live_notes = conn["live_notes"] if conn["live"] else None
+        await send(ws, "status", state="thinking")
         # session.chat is ordinary (blocking) code that waits on Groq
         # for seconds. to_thread runs it on a helper thread so the
         # server stays responsive to other connections meanwhile.
         # extract=False: memories are extracted in the background below.
-        result = await asyncio.to_thread(session.chat, text, False)
+        result = await asyncio.to_thread(session.chat, text, False, notes,
+                                         camera_on or conn["live"], live_notes)
     except Exception as e:
         log_event("error", "chat", f"Chat turn failed: {e}")
         await send(ws, "error", message="Something went wrong on SAKI's side.")
@@ -535,7 +640,10 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
             )
             if conn["voice"] and app.state.tts is not None:
                 start_speech(ws, conn, reply_id, result.reply)
-            start_background_extraction(ws, session, conn, text, result.reply)
+            # Decided now (not when the job runs): after a camera turn, her
+            # reply describes the image and must not become a memory.
+            start_background_extraction(ws, session, conn, text,
+                                        session.reply_for_memory(result.reply))
         else:
             log_event("warning", "chat", f"No reply from the AI: {result.error}")
             await send(ws, "error", message=result.error)
@@ -565,6 +673,59 @@ def start_background_extraction(ws: WebSocket, session: SakiSession, conn: dict,
             return
         if stored:
             await safe_send(ws, conn, "memory_update", stored=stored)
+
+    run_in_background(run())
+
+
+def live_budget_low() -> bool:
+    """True when today's vision requests are nearly used up (keep the rest for questions)."""
+    remaining = app.state.vision.remaining_requests if app.state.vision else None
+    return remaining is not None and remaining < Config.LIVE_RESERVE
+
+
+def live_budget_message() -> str:
+    reset = app.state.vision.reset_requests if app.state.vision else None
+    return ("Live mode paused: today's vision limit is nearly used up "
+            f"(the rest is kept for your questions){f'; it resets in {reset}' if reset else ''}.")
+
+
+def start_live_glance(ws: WebSocket, conn: dict, image_data) -> None:
+    """
+    Live mode: the browser saw the picture change and sent a frame. Glance at
+    it in the background so chat never waits for it. Frames that arrive too
+    soon after the last glance, or while one is still running, are dropped:
+    that is what keeps live mode inside Groq's rate limits.
+    """
+    if not conn["live"] or app.state.vision is None or conn["live_busy"]:
+        return
+    now = asyncio.get_running_loop().time()
+    if now - conn["live_last"] < Config.LIVE_MIN_SECONDS:
+        return
+    image, mime = decode_image(image_data)
+    if image is None:
+        return
+    conn["live_busy"], conn["live_last"] = True, now
+
+    async def run():
+        try:
+            notes = await asyncio.to_thread(app.state.vision.glance, image, mime)
+        except Exception as e:
+            log_event("warning", "vision", f"Live glance failed: {e}")
+            if "429" in str(e):   # rate limit: stop rather than keep failing
+                conn["live"], conn["live_notes"] = False, None
+                await safe_send(ws, conn, "live_state", enabled=False,
+                                reason="Live mode paused: vision rate limit reached. Try again later.")
+            return
+        finally:
+            conn["live_busy"] = False
+        if not conn["live"]:
+            return   # switched off while we were looking: throw the result away
+        if notes:
+            conn["live_notes"] = notes
+        await safe_send(ws, conn, "live_seen", remaining=app.state.vision.remaining_requests)
+        if live_budget_low():
+            conn["live"], conn["live_notes"] = False, None
+            await safe_send(ws, conn, "live_state", enabled=False, reason=live_budget_message())
 
     run_in_background(run())
 

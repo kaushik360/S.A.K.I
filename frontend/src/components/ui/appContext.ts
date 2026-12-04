@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { useSakiSocket } from '../../hooks/useSakiSocket'
 import type { VoiceRecorder } from '../../hooks/useVoiceRecorder'
+import type { Camera } from '../../hooks/useCamera'
 
 /** The panels a sidebar item can open. */
 export type ViewId =
@@ -15,6 +16,7 @@ export type Theme = 'dark' | 'light'
 export interface AppState {
   saki: ReturnType<typeof useSakiSocket>
   recorder: VoiceRecorder
+  camera: Camera
   modelLoaded: boolean
   theme: Theme
   setTheme: (t: Theme) => void

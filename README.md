@@ -27,6 +27,7 @@
 | 🧠 **Remembers you** | Learns facts from your conversations (goals, preferences, projects) and uses them in later chats, across days. |
 | 🗣️ **Talks and listens** | Hold the mic button and speak; SAKI answers out loud, streaming her voice so she starts talking within seconds. |
 | 🧍 **Feels alive** | A rigged 3D avatar that breathes, looks around, leans in while you talk, tilts her head while thinking and nods as she speaks. |
+| 👁️ **Can see you** | Turn on your camera and ask "what am I holding?" or press 👁 Look. Or switch on **Live mode** and she keeps watching: the browser spots changes itself and she glances only when something changes, within Groq's free limits. Pictures are never stored. |
 | 😊 **Real facial animation** | She blinks, and her mouth is real geometry with teeth and a tongue, opening with the loudness of her voice. |
 | 🖥️ **A proper dashboard** | Chat with markdown, memory browser, saved conversations, live system status, settings and error logs, in dark or light mode, on desktop, tablet or phone. |
 | 🔒 **Private by design** | Runs locally; memories stay on your computer; API keys never reach the browser. |
@@ -83,7 +84,7 @@ Something not working? See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
 
 | Layer | Technologies |
 |---|---|
-| **AI** | Groq `openai/gpt-oss-20b` (chat + memory extraction), Groq Whisper (speech-to-text) |
+| **AI** | Groq `openai/gpt-oss-20b` (chat + memory extraction), Groq Whisper (speech-to-text), Groq `qwen/qwen3.8-27b` (vision) |
 | **Voice** | Fish Audio text-to-speech, streamed as MP3 pieces; Web Audio loudness metering |
 | **Backend** | Python 3.10, FastAPI, WebSockets, JSON storage with backups |
 | **Frontend** | React 18, TypeScript, Vite, Three.js / React Three Fiber, react-markdown, lucide icons |

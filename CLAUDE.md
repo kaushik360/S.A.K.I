@@ -24,7 +24,7 @@ python test_memory_integration.py   # memory integration script
 - Frontend (`frontend/`, separate npm project): `npm run dev`, `npm run build` (runs `tsc` then `vite build`), `npm run inspect-model`.
 - Blender tooling (headless Blender 5.2): `tools/blender/rig_saki.py` rebuilds `frontend/public/models/saki_rigged.glb` from `saki.glb` (rig, real mouth with teeth/tongue, `mouthOpen` shape key; `--preview DIR` renders test poses); `tools/blender/face_landmarks.py` measures the painted eyes/mouth. Commands are in each file's docstring.
 
-Required `.env` (see `.env.example`): `GROQ_API_KEY`, `FISH_API_KEY`, `FISH_VOICE_ID`. Optional: `VOICE_MAX_CHARS` (0 means unlimited), `STT_LANGUAGE`, `SAKI_LANGUAGE` (`en` default, or `hinglish`: replies in Roman-letter Hindi+English, STT auto-detects and gets a Roman-script prompt; see `config.py`), `VOICE_DEBUG`, `FISH_TTS_MODEL`.
+Required `.env` (see `.env.example`): `GROQ_API_KEY`, `FISH_API_KEY`, `FISH_VOICE_ID`. Optional: `VOICE_MAX_CHARS` (0 means unlimited), `STT_LANGUAGE`, `SAKI_LANGUAGE` (`en` default, or `hinglish`: replies in Roman-letter Hindi+English, STT auto-detects and gets a Roman-script prompt; see `config.py`), `VOICE_DEBUG`, `FISH_TTS_MODEL`, `VISION_MODEL` (Groq image model, default `qwen/qwen3.8-27b`; empty = vision off).
 
 ## Architecture
 
@@ -39,6 +39,7 @@ All Python lives flat in `src/`, and modules import each other by bare name (`fr
   - `memory_manager.py` is the orchestrator. It handles extraction throttling (`message_count`; `force=True` bypasses it), retrieval, and meta-queries such as "what do you know about me".
   - `memory_extractor.py` uses an LLM call to pull facts out of each exchange. It includes a sensitive-pattern filter (narrowed to avoid false positives like "secret code").
   - `memory_store.py` is JSON persistence with a backup file and fuzzy duplicate detection. Its default folder is `<project root>/data/memory` regardless of the launch folder.
+- Vision: `vision.py` is SAKI's eyes. The browser attaches a camera frame to messages while the camera is on (`user_message.image`, or `camera_frame` before a voice recording). The server only looks when `look` is true (the 👁 button) or `wants_to_look(text)` matches; the vision model writes short, question-focused notes, which `ai_handler` adds to the system prompt (kept for 2 follow-up turns in `SakiSession.seen_notes`). Frames are never stored; notes never enter history, saved conversations, or memory extraction (`reply_for_memory`). Live mode (`live_mode` / `live_frame`): `frontend/src/hooks/useLiveVision.ts` compares a 32x24 thumbnail every second and sends a 512px frame only when the picture changed; `start_live_glance` glances in the background at most once per `Config.LIVE_MIN_SECONDS` and pauses live mode when Groq's remaining daily requests drop below `Config.LIVE_RESERVE`. The latest glance becomes `live` notes for chat turns that didn't look.
 - `conversation_manager.py` saves and loads whole chats as JSON in `data/conversations/`.
 - Voice: `voice_service.py` (server: Fish Audio TTS to MP3 bytes, Groq Whisper STT with format sniffing) and `voice_handler.py` (terminal: pygame playback, `keyboard` push-to-talk). Both use `voice_text.py` for text cleaning/chunking.
 

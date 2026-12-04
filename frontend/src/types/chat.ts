@@ -3,8 +3,14 @@
 
 /** Messages the server sends to the browser (JSON text frames). */
 export type ServerMessage =
-  | { type: 'connected'; session_id: string; voice_available: boolean; stt_available: boolean }
+  | { type: 'connected'; session_id: string; voice_available: boolean; stt_available: boolean; vision_available: boolean }
   | { type: 'status'; state: SakiState }
+  // SAKI used the camera frame for the latest message
+  | { type: 'looked' }
+  // Live mode confirmed or switched off (reason says why, if you didn't ask)
+  | { type: 'live_state'; enabled: boolean; reason?: string }
+  // A live glance finished (vision requests left today, if known)
+  | { type: 'live_seen'; remaining: number | null }
   | { type: 'transcript'; text: string }
   | { type: 'assistant_message'; reply_id: number; text: string; memories_used: number }
   | { type: 'audio_chunk'; reply_id: number; index: number; mime: string; data: string }
@@ -42,6 +48,8 @@ export interface EnvironmentInfo {
   stt_model: string
   stt_language: string
   tts_model: string
+  vision_model: string
+  vision: boolean
   voice_id_set: boolean
   voice_max_chars: number
   keys: Record<string, boolean>
@@ -81,7 +89,13 @@ export interface SavedConversation {
  * Voice recordings are sent separately, as binary frames.
  */
 export type ClientMessage =
-  | { type: 'user_message'; text: string }
+  // image: base64 JPEG camera frame; look: the Look button was pressed
+  | { type: 'user_message'; text: string; image?: string; look?: boolean }
+  // the camera frame for the voice recording sent right after it
+  | { type: 'camera_frame'; image: string; look: boolean }
+  // live mode: watch continuously (the browser sends a frame when the picture changes)
+  | { type: 'live_mode'; enabled: boolean }
+  | { type: 'live_frame'; image: string }
   | { type: 'set_voice'; enabled: boolean }
   | { type: 'stop_speech' }
   | { type: 'clear' }
@@ -97,7 +111,7 @@ export type ClientMessage =
   | { type: 'get_environment' }
 
 /** What the server is doing right now (the avatar will react to this later). */
-export type SakiState = 'idle' | 'transcribing' | 'thinking'
+export type SakiState = 'idle' | 'transcribing' | 'looking' | 'thinking'
 
 /** Is the WebSocket connected? */
 export type ConnectionStatus = 'connecting' | 'online' | 'offline'
@@ -108,4 +122,7 @@ export interface ChatMessage {
   // 'notice' = small neutral info line (memory saved, reconnected...)
   role: 'user' | 'assistant' | 'error' | 'notice'
   text: string
+  // The camera frame SAKI looked at for this message (a data: URL).
+  // Kept in the browser's memory only, never saved.
+  image?: string
 }
