@@ -3,7 +3,16 @@
 
 /** Messages the server sends to the browser (JSON text frames). */
 export type ServerMessage =
-  | { type: 'connected'; session_id: string; voice_available: boolean; stt_available: boolean; vision_available: boolean }
+  // local: this browser is on the PC itself (false = a paired phone via Tailscale)
+  | { type: 'connected'; session_id: string; local: boolean; voice_available: boolean; stt_available: boolean; vision_available: boolean }
+  // Phone door: pair or show your key first
+  | { type: 'auth_required' }
+  | { type: 'authed'; device_id: string; name: string }
+  | { type: 'auth_failed'; message: string; forget_token?: boolean }
+  | { type: 'paired'; token: string; device_id: string }
+  // PC only: pairing code (code null = cancelled) and paired devices
+  | { type: 'pairing_code'; code: string | null; expires_in: number; url: string | null }
+  | { type: 'devices'; items: PairedDevice[]; url: string | null }
   | { type: 'status'; state: SakiState }
   // SAKI used the camera frame for the latest message
   | { type: 'looked' }
@@ -33,6 +42,14 @@ export type ServerMessage =
   | { type: 'conversation_loaded'; filename: string; messages: { role: 'user' | 'assistant'; content: string }[] }
   | { type: 'logs'; items: LogEntry[] }
   | ({ type: 'environment' } & EnvironmentInfo)
+
+/** A phone (or other device) paired with SAKI (Devices panel). */
+export interface PairedDevice {
+  id: string
+  name: string
+  paired_at: string     // ISO time
+  last_seen: string     // ISO time
+}
 
 /** One entry in the Error Logs panel. */
 export interface LogEntry {
@@ -102,6 +119,14 @@ export type ClientMessage =
   | { type: 'live_mode'; enabled: boolean }
   // your Yes/No on a risky PC action
   | { type: 'confirm_action'; id: string; approved: boolean }
+  // phone: show the device key / pair with the code from the PC
+  | { type: 'auth'; token: string }
+  | { type: 'pair'; code: string; name: string }
+  // PC only: manage paired devices
+  | { type: 'pair_start' }
+  | { type: 'pair_cancel' }
+  | { type: 'list_devices' }
+  | { type: 'revoke_device'; id: string }
   | { type: 'live_frame'; image: string }
   | { type: 'set_voice'; enabled: boolean }
   | { type: 'stop_speech' }

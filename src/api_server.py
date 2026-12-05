@@ -29,6 +29,12 @@ MESSAGE FORMAT
         {"type": "camera_frame", "image": "<base64 JPEG>", "look": false}
                                                 sent right BEFORE a voice recording:
                                                 the frame for that spoken message
+        Phone door (REMOTE_PORT) only, before anything else (server sends auth_required):
+        {"type": "auth", "token": "..."}        -> authed | auth_failed
+        {"type": "pair", "code": "123456", "name": "My phone"} -> paired {token} | auth_failed
+        PC only (port PORT):
+        {"type": "pair_start"} / {"type": "pair_cancel"}  -> pairing_code {code, expires_in, url}
+        {"type": "list_devices"} / {"type": "revoke_device", "id": "..."} -> devices {items, url}
         {"type": "confirm_action", "id": "ab12", "approved": true}
                                                 your Yes/No on a risky PC action -> action_result
         {"type": "live_mode", "enabled": true}  live mode on/off -> live_state
@@ -100,6 +106,8 @@ for _stream in (sys.stdout, sys.stderr):
 import asyncio
 import base64
 import json
+import socket
+import subprocess
 import time
 import uuid
 from collections import deque
@@ -118,6 +126,7 @@ from vision import Vision, decode_image, wants_to_look
 import pc_control
 from pc_control import ActionError
 from voice_service import SpeechToText, TextToSpeech, prepare_speech
+from devices import DeviceRegistry
 
 
 # ---------------------------------------------------------------------- #
@@ -128,6 +137,12 @@ from voice_service import SpeechToText, TextToSpeech, prepare_speech
 # and your memories, to every device on your network.)
 HOST = "127.0.0.1"
 PORT = 8000
+# The "phone door": Tailscale forwards your phone's connection here. Every
+# connection on this port must show a paired device's key (devices.py).
+# Still bound to 127.0.0.1: only Tailscale on this PC can forward to it.
+REMOTE_PORT = 8100
+# A device that connects on the phone door gets this long to authenticate.
+AUTH_TIMEOUT = 120
 
 # Web pages allowed to talk to SAKI: the Vite dev server.
 ALLOWED_ORIGINS = [
@@ -199,6 +214,31 @@ def build_voice_parts() -> dict:
     return {"tts": tts, "stt": stt}
 
 
+_remote_url_cache = {"url": None, "checked": 0.0}
+
+
+def remote_url() -> str | None:
+    """
+    The phone address, e.g. https://my-pc.tail1234.ts.net, from Tailscale
+    (None if Tailscale isn't installed/signed in). Re-checked at most once a
+    minute, so installing Tailscale later works without restarting SAKI.
+    """
+    now = time.monotonic()
+    if _remote_url_cache["checked"] and now - _remote_url_cache["checked"] < 60:
+        return _remote_url_cache["url"]
+    _remote_url_cache["checked"] = now
+    url = None
+    try:
+        out = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True,
+                             encoding="utf-8", timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
+        dns = (json.loads(out.stdout).get("Self") or {}).get("DNSName", "").rstrip(".")
+        url = f"https://{dns}" if dns else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    _remote_url_cache["url"] = url
+    return url
+
+
 def build_vision():
     """SAKI's eyes (vision.py). Optional: without it, camera frames are ignored."""
     if not Config.VISION_MODEL:
@@ -219,6 +259,10 @@ async def lifespan(app: FastAPI):
     app.state.tts = voice["tts"]
     app.state.stt = voice["stt"]
     app.state.vision = build_vision()
+    # Paired phones (devices.py) and their open connections (to cut them off
+    # immediately when a device is removed).
+    app.state.devices = DeviceRegistry()
+    app.state.remote_sockets = {}
     # PC control: the actions SAKI may take (None = turned off in .env).
     app.state.pc_tools = pc_control.tool_specs() if Config.PC_CONTROL else None
     if app.state.pc_tools:
@@ -230,7 +274,9 @@ async def lifespan(app: FastAPI):
     app.state.bg_tasks = set()
     app.state.connections = 0
     print(f"\n🤖 SAKI API Server Started on http://{HOST}:{PORT}")
-    print(f"   WebSocket: ws://{HOST}:{PORT}/ws")
+    print(f"   WebSocket: ws://{HOST}:{PORT}/ws   (phone door, paired devices only: {HOST}:{REMOTE_PORT})")
+    if remote_url():
+        print(f"   Phone: {remote_url()}  (pair it from the dashboard's Devices panel)")
     print(f"   Voice output: {'on' if app.state.tts else 'off'} | "
           f"Voice input: {'on' if app.state.stt else 'off'} | "
           f"Vision: {'on' if app.state.vision else 'off'} | "
@@ -308,20 +354,83 @@ def run_in_background(coro):
 # WebSocket endpoint
 # ---------------------------------------------------------------------- #
 
+def is_remote(ws: WebSocket) -> bool:
+    """
+    Did this connection come in through the phone door (REMOTE_PORT)?
+    That's the port the connection arrived on, which no client can fake.
+    """
+    server = ws.scope.get("server") or ("", PORT)
+    return server[1] == REMOTE_PORT
+
+
+async def authenticate(ws: WebSocket) -> dict | None:
+    """
+    Phone door: the device must show its key (auth) or pair with the code
+    shown on the PC (pair) before it can do anything. Returns the device,
+    or None if it disconnected / gave up.
+    """
+    await send(ws, "auth_required")
+    while True:
+        try:
+            message = await asyncio.wait_for(ws.receive(), timeout=AUTH_TIMEOUT)
+        except asyncio.TimeoutError:
+            await ws.close(code=1008)
+            return None
+        if message["type"] == "websocket.disconnect":
+            return None
+        try:
+            msg = json.loads(message.get("text") or "")
+        except ValueError:
+            msg = None
+        if not isinstance(msg, dict):
+            await send(ws, "auth_failed", message="Pair this device first")
+            continue
+
+        if msg.get("type") == "auth":
+            device = app.state.devices.check(msg.get("token"))
+            if device:
+                await send(ws, "authed", device_id=device["id"], name=device["name"])
+                return device
+            await send(ws, "auth_failed", message="This device isn't paired (or was removed). Pair it again.",
+                       forget_token=True)
+        elif msg.get("type") == "pair":
+            result = app.state.devices.pair(msg.get("code"), msg.get("name"))
+            if result:
+                device = {"id": result["id"], "name": msg.get("name") or "Phone"}
+                log_event("info", "devices", f"Paired a new device: {device['name']}")
+                await send(ws, "paired", token=result["token"], device_id=result["id"])
+                return device
+            log_event("warning", "devices", "Wrong or expired pairing code")
+            await send(ws, "auth_failed", message="Wrong or expired code. Make a new one on the PC.")
+        else:
+            await send(ws, "auth_failed", message="Pair this device first")
+
+
 @app.websocket("/ws")
+@app.websocket("/")   # Tailscale may forward the phone door's /ws path as "/"
 async def chat_socket(ws: WebSocket):
+    remote = is_remote(ws)
     # SECURITY: any website open in your browser could try to connect to
     # ws://127.0.0.1:8000 and chat with SAKI (and read your memories).
     # Browsers always send an "Origin" header saying which page is
     # connecting, so we only accept our own frontend. Non-browser tools
     # (like a Python test script) send no Origin and are allowed.
+    # The phone door doesn't need this check: it accepts nobody without a
+    # paired device's key, which other websites can't read.
     origin = ws.headers.get("origin")
-    if origin is not None and origin not in ALLOWED_ORIGINS:
+    if not remote and origin is not None and origin not in ALLOWED_ORIGINS:
         log_event("warning", "server", f"Rejected a connection from another website: {origin}")
         await ws.close(code=1008)  # 1008 = "policy violation"
         return
 
     await ws.accept()
+
+    device = None
+    if remote:
+        device = await authenticate(ws)
+        if device is None:
+            return
+        app.state.remote_sockets.setdefault(device["id"], set()).add(ws)
 
     session = SakiSession(**app.state.parts)
     # Per-connection state:
@@ -342,7 +451,7 @@ async def chat_socket(ws: WebSocket):
     session_id = uuid.uuid4().hex[:8]
     app.state.connections += 1
     print(f"🔌 Client connected   [{session_id}] ({app.state.connections} open)")
-    await send(ws, "connected", session_id=session_id,
+    await send(ws, "connected", session_id=session_id, local=not remote,
                voice_available=app.state.tts is not None,
                stt_available=app.state.stt is not None,
                vision_available=app.state.vision is not None)
@@ -366,13 +475,15 @@ async def chat_socket(ws: WebSocket):
                 await send(ws, "error", message="Messages must be JSON objects")
                 continue
 
-            await handle_message(ws, session, conn, msg)
+            await handle_message(ws, session, conn, msg, local=not remote)
 
     except WebSocketDisconnect:
         pass
     finally:
         conn["open"] = False
         conn["speaking_id"] = None
+        if device:
+            app.state.remote_sockets.get(device["id"], set()).discard(ws)
         app.state.connections -= 1
         print(f"🔌 Client disconnected [{session_id}] ({app.state.connections} open)")
         # Same idea as main.py's exit handler: don't lose facts from the
@@ -423,7 +534,8 @@ async def send_memory_stats(ws: WebSocket, session: SakiSession):
                by_category=stats["by_category"], newest=stats["newest"])
 
 
-async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: dict):
+async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: dict,
+                         local: bool = True):
     """
     Route one incoming JSON message by its "type".
 
@@ -520,6 +632,32 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
         messages = [{"role": m["role"], "content": m["content"]}
                     for m in session.history if m.get("role") in ("user", "assistant")]
         await send(ws, "conversation_loaded", filename=filename, messages=messages)
+
+    # --- Devices (phone pairing): only from the PC itself ---------------
+    elif msg_type in ("pair_start", "pair_cancel", "list_devices", "revoke_device"):
+        if not local:
+            await send(ws, "error", message="Devices can only be managed on the PC itself")
+            return
+        if msg_type == "pair_start":
+            code = app.state.devices.start_pairing()
+            log_event("info", "devices", "Pairing code created (valid 5 minutes)")
+            await send(ws, "pairing_code", code=code["code"], expires_in=code["expires_in"],
+                       url=remote_url())
+        elif msg_type == "pair_cancel":
+            app.state.devices.cancel_pairing()
+            await send(ws, "pairing_code", code=None, expires_in=0, url=remote_url())
+        else:   # list_devices / revoke_device -> the updated list
+            if msg_type == "revoke_device":
+                device_id = msg.get("id")
+                if app.state.devices.revoke(device_id):
+                    log_event("info", "devices", f"Removed device {device_id}")
+                    # Disconnect it right now, not just next time.
+                    for sock in list(app.state.remote_sockets.pop(device_id, set())):
+                        try:
+                            await sock.close(code=1008)
+                        except Exception:
+                            pass
+            await send(ws, "devices", items=app.state.devices.list(), url=remote_url())
 
     elif msg_type == "confirm_action":
         await handle_confirm(ws, conn, msg.get("id"), msg.get("approved") is True)
@@ -865,6 +1003,15 @@ def start_speech(ws: WebSocket, conn: dict, reply_id: int, text: str):
     run_in_background(run())
 
 
+def listening_socket(port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind((HOST, port))
+    return sock
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=HOST, port=PORT)
+    # One server, two doors: PORT for this PC's browser, REMOTE_PORT for
+    # paired phones (via Tailscale). Both only on 127.0.0.1.
+    server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT))
+    server.run(sockets=[listening_socket(PORT), listening_socket(REMOTE_PORT)])

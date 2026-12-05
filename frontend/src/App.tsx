@@ -9,6 +9,7 @@ import { Sidebar } from './components/ui/Sidebar'
 import { SidePanel } from './components/ui/SidePanel'
 import { RightColumn } from './components/ui/RightColumn'
 import { InputBar } from './components/ui/InputBar'
+import { PairingScreen } from './components/ui/PairingScreen'
 import { useSakiSocket } from './hooks/useSakiSocket'
 import { useVoiceRecorder } from './hooks/useVoiceRecorder'
 import { useCamera } from './hooks/useCamera'
@@ -150,6 +151,8 @@ function App() {
       <StatusBar />
 
       {showDebug && <ModelDebugPanel />}
+      {/* A phone that isn't paired yet must pair first (see src/devices.py). */}
+      {saki.authState === 'needs_pairing' && <PairingScreen />}
     </AppContext.Provider>
   )
 }

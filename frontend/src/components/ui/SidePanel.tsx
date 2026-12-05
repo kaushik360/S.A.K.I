@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
-  Activity, AudioLines, Brain, History, Mic, MessageSquareText, RefreshCw, Settings, Square,
+  Activity, AudioLines, Brain, History, Mic, MessageSquareText, RefreshCw, Settings, Smartphone, Square,
   Trash2, TriangleAlert, Volume2, X, type LucideIcon,
 } from 'lucide-react'
 import { useApp, type ViewId } from './appContext'
@@ -17,6 +17,7 @@ const VIEWS: Record<ViewId, { title: string; icon: LucideIcon }> = {
   memory: { title: 'Memory', icon: Brain },
   conversations: { title: 'Conversations', icon: History },
   overview: { title: 'Overview', icon: Activity },
+  devices: { title: 'Devices', icon: Smartphone },
   environment: { title: 'Environment', icon: Settings },
   logs: { title: 'Error Logs', icon: TriangleAlert },
 }
@@ -40,6 +41,7 @@ export function SidePanel() {
       {activeView === 'voiceIn' && <VoiceInputView />}
       {activeView === 'memory' && <MemoryView />}
       {activeView === 'conversations' && <ConversationsView />}
+      {activeView === 'devices' && <DevicesView />}
       {activeView === 'environment' && <EnvironmentView />}
       {activeView === 'logs' && <LogsView />}
       {activeView === 'overview' && (
@@ -285,6 +287,78 @@ function ConversationsView() {
 }
 
 /* ---------------- Environment: real settings (no secrets) ---------------- */
+/* ---------------- Devices: use SAKI on your phone ---------------- */
+function DevicesView() {
+  const { saki } = useApp()
+  const [now, setNow] = useState(Date.now())
+
+  // Tick once a second while a code is showing, for the countdown.
+  useEffect(() => {
+    if (!saki.pairing) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [saki.pairing])
+  useEffect(() => { if (saki.isLocal) saki.refreshDevices() }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!saki.isLocal) {
+    return (
+      <div className="panel-body">
+        <p className="muted">This device is paired with SAKI. You can use everything here: chat, voice,
+          camera and PC control (closing apps and power actions still ask Yes/No).</p>
+        <p className="muted">To remove this device, open SAKI on your PC → Devices.</p>
+      </div>
+    )
+  }
+
+  const secondsLeft = saki.pairing ? Math.max(0, Math.round((saki.pairing.expiresAt - now) / 1000)) : 0
+  const online = saki.status === 'online'
+
+  return (
+    <div className="panel-body">
+      <div className="muted">Phone address</div>
+      {saki.remoteUrl ? (
+        <div className="info-box">
+          <div className="device-url">{saki.remoteUrl}</div>
+          <div className="muted">Open this on your phone (Tailscale must be on there too).</div>
+        </div>
+      ) : (
+        <div className="info-box">
+          <div>Tailscale isn't set up on this PC yet.</div>
+          <div className="muted">Follow docs/PHONE_ACCESS.md: install Tailscale on the PC and phone, sign in
+            to the same account, then start SAKI again.</div>
+        </div>
+      )}
+
+      <div className="muted">Pair a new device</div>
+      {saki.pairing && secondsLeft > 0 ? (
+        <div className="info-box pairing-show">
+          <div className="pairing-big" aria-live="polite">{saki.pairing.code}</div>
+          <div className="muted">Type this code on your phone. It works once, for {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')} more.</div>
+          <button className="btn" onClick={saki.cancelPairing}>Cancel</button>
+        </div>
+      ) : (
+        <button className="btn btn-primary" disabled={!online} onClick={saki.startPairing}>Pair a phone</button>
+      )}
+
+      <div className="muted">Paired devices</div>
+      {saki.devices.length === 0 ? (
+        <div className="empty-small muted">None yet.</div>
+      ) : saki.devices.map(d => (
+        <div key={d.id} className="info-box device-row">
+          <div>
+            <div>{d.name}</div>
+            <div className="muted">Paired {relativeTime(d.paired_at)} · last used {relativeTime(d.last_seen)}</div>
+          </div>
+          <button className="btn btn-ghost" title="Remove: it can't connect any more"
+                  onClick={() => { if (window.confirm(`Remove "${d.name}"? It will be disconnected and must pair again.`)) saki.revokeDevice(d.id) }}>
+            <Trash2 size={16} /> Remove
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function EnvironmentView() {
   const { saki, moodLight, setMoodLight, faceAnimation, setFaceAnimation } = useApp()
   const env = saki.environment

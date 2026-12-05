@@ -9,10 +9,23 @@ import type {
   LogEntry,
   MemoryItem,
   MemoryStats,
+  PairedDevice,
   SakiState,
   SavedConversation,
   ServerMessage,
 } from '../types/chat'
+
+// Where a paired phone keeps its secret device key (this browser only).
+const TOKEN_KEY = 'saki-device-token'
+function readToken(): string | null {
+  try { return localStorage.getItem(TOKEN_KEY) } catch { return null }
+}
+function writeToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token)
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch { /* private mode: the phone has to pair again next time */ }
+}
 
 /** A camera frame to send with a message: base64 JPEG + whether Look was pressed. */
 export interface CameraFrame {
@@ -50,6 +63,14 @@ export function useSakiSocket() {
   const [liveGlances, setLiveGlances] = useState(0)
   const [liveRemaining, setLiveRemaining] = useState<number | null>(null)
   const liveEnabledRef = useRef(false)
+  // Phone access. authState: 'ok' on this PC or once a phone is paired;
+  // 'needs_pairing' shows the pairing screen. isLocal: this browser is the PC.
+  const [authState, setAuthState] = useState<'checking' | 'ok' | 'needs_pairing'>('checking')
+  const [authError, setAuthError] = useState<string | null>(null)
+  const [isLocal, setIsLocal] = useState(true)
+  const [pairing, setPairing] = useState<{ code: string; expiresAt: number } | null>(null)
+  const [devices, setDevices] = useState<PairedDevice[]>([])
+  const [remoteUrl, setRemoteUrl] = useState<string | null>(null)
   const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null)
   const [memories, setMemories] = useState<MemoryItem[]>([])
   const [conversations, setConversations] = useState<SavedConversation[]>([])
@@ -123,7 +144,42 @@ export function useSakiSocket() {
         }
 
         switch (msg.type) {
+          // --- phone door: show our key, or ask the user to pair ---
+          case 'auth_required': {
+            const token = readToken()
+            if (token) {
+              ws.send(JSON.stringify({ type: 'auth', token } satisfies ClientMessage))
+            } else {
+              setAuthState('needs_pairing')
+            }
+            break
+          }
+          case 'authed':
+            setAuthError(null)
+            setAuthState('ok')
+            break
+          case 'paired':
+            writeToken(msg.token)
+            setAuthError(null)
+            setAuthState('ok')
+            break
+          case 'auth_failed':
+            if (msg.forget_token) writeToken(null)
+            setAuthError(msg.message)
+            setAuthState('needs_pairing')
+            break
+          case 'pairing_code':
+            setPairing(msg.code ? { code: msg.code, expiresAt: Date.now() + msg.expires_in * 1000 } : null)
+            setRemoteUrl(msg.url)
+            break
+          case 'devices':
+            setDevices(msg.items)
+            setRemoteUrl(msg.url)
+            break
           case 'connected':
+            setAuthState('ok')
+            setIsLocal(msg.local)
+            if (msg.local) ws.send(JSON.stringify({ type: 'list_devices' } satisfies ClientMessage))
             setVoiceAvailable(msg.voice_available)
             setSttAvailable(msg.stt_available)
             setVisionAvailable(msg.vision_available)
@@ -337,6 +393,21 @@ export function useSakiSocket() {
     return true
   }
 
+  /** Phone: pair with the 6-digit code shown on the PC. */
+  const pairWithCode = (code: string, name: string) => {
+    const ws = wsRef.current
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    setAuthError(null)            // the answer to THIS try decides what's shown
+    ws.send(JSON.stringify({ type: 'pair', code: code.trim(), name: name.trim() || 'Phone' } satisfies ClientMessage))
+    return true
+  }
+
+  /** PC: make a pairing code / cancel it / remove a device. */
+  const startPairing = () => send({ type: 'pair_start' })
+  const cancelPairing = () => send({ type: 'pair_cancel' })
+  const revokeDevice = (id: string) => send({ type: 'revoke_device', id })
+  const refreshDevices = () => send({ type: 'list_devices' })
+
   /** Your Yes/No on a risky PC action's card. The server answers with action_result. */
   const confirmAction = (actionId: string, approved: boolean) => {
     if (!send({ type: 'confirm_action', id: actionId, approved })) return
@@ -426,6 +497,8 @@ export function useSakiSocket() {
     messages, status, sakiState, speaking,
     voiceEnabled, voiceAvailable, sttAvailable, visionAvailable,
     liveEnabled, liveGlances, liveRemaining, setLive, sendLiveFrame, confirmAction,
+    authState, authError, isLocal, pairing, devices, remoteUrl,
+    pairWithCode, startPairing, cancelPairing, revokeDevice, refreshDevices,
     memoryStats, memories, conversations, logs, environment,
     sendMessage, sendAudio, setVoice, stopSpeaking, clearChat,
     refreshMemories, deleteMemory, refreshConversations, saveConversation, loadConversation,

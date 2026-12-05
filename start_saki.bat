@@ -92,6 +92,12 @@ if /i "%~1"=="--no-browser" (
     echo   [OK] Opening %FRONTEND_URL%
     start "" "%FRONTEND_URL%"
 )
+rem ---- 7. Phone address (only if phone access was set up) --------------
+rem (setup_phone_access.bat, see docs\PHONE_ACCESS.md)
+where tailscale >nul 2>nul
+if not errorlevel 1 (
+    for /f "usebackq delims=" %%u in (`powershell -NoProfile -Command "try { $s = tailscale status --json | ConvertFrom-Json; $d = $s.Self.DNSName.TrimEnd('.'); $st = tailscale serve status; if ($d -and ($st -match '5173')) { 'https://' + $d; if ($st -match ':8080') { 'http://' + (tailscale ip -4) + ':8080' } } } catch {}"`) do echo   [OK] On your phone: %%u
+)
 echo.
 echo   To stop SAKI, close the "SAKI Backend" and "SAKI Frontend" windows.
 echo.

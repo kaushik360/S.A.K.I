@@ -50,7 +50,13 @@ export const CONFIG = {
 
   // Python backend (src/api_server.py)
   BACKEND: {
-    WS_URL: 'ws://127.0.0.1:8000/ws',
+    // On this PC: straight to the backend. On a phone (via Tailscale, https):
+    // the same address the page came from, path /ws, which Tailscale forwards
+    // to the backend's "phone door" (paired devices only).
+    // (http pages, e.g. http://100.x.y.z:8080 via Tailscale, use ws://; https use wss://)
+    WS_URL: ['localhost', '127.0.0.1'].includes(window.location.hostname)
+      ? 'ws://127.0.0.1:8000/ws'
+      : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`,
     // Reconnect delays after the connection drops: 1s, 2s, 4s ... capped at 10s
     RECONNECT_BASE_MS: 1000,
     RECONNECT_MAX_MS: 10000,

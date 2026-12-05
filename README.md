@@ -29,6 +29,7 @@
 | 🧍 **Feels alive** | A rigged 3D avatar that breathes, looks around, leans in while you talk, tilts her head while thinking and nods as she speaks. |
 | 👁️ **Can see you** | Turn on your camera and ask "what am I holding?" or press 👁 Look. Or switch on **Live mode** and she keeps watching: the browser spots changes itself and she glances only when something changes, within Groq's free limits. Pictures are never stored. |
 | 🖱️ **Controls your PC** | "Spotify khol do", "close this tab", "volume 30", "next song", "battery kitna hai?": she opens and closes apps, browser tabs, searches, controls volume and music, and can lock, sleep, restart or shut down. Closing apps and power actions always ask you Yes/No first. |
+| 📱 **On your phone too** | The full dashboard on your phone, at home or on mobile data, through your own private Tailscale network. A new phone pairs once with a 6-digit code from the PC; you can remove it any time. See [`docs/PHONE_ACCESS.md`](docs/PHONE_ACCESS.md). |
 | 😊 **Real facial animation** | She blinks, and her mouth is real geometry with teeth and a tongue, opening with the loudness of her voice. |
 | 🖥️ **A proper dashboard** | Chat with markdown, memory browser, saved conversations, live system status, settings and error logs, in dark or light mode, on desktop, tablet or phone. |
 | 🔒 **Private by design** | Runs locally; memories stay on your computer; API keys never reach the browser. |

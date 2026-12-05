@@ -1,6 +1,6 @@
 import {
   Activity, AudioLines, Box, Brain, ChevronRight, Grid2x2, History, Info,
-  MessageSquareText, Moon, Settings, Sun, TriangleAlert, Volume2, type LucideIcon,
+  MessageSquareText, Moon, Settings, Smartphone, Sun, TriangleAlert, Volume2, type LucideIcon,
 } from 'lucide-react'
 import { useApp, type ViewId } from './appContext'
 
@@ -26,6 +26,9 @@ export function Sidebar() {
     { id: 'memory', icon: Brain, label: 'Memory', sub: saki.memoryStats ? `${saki.memoryStats.total} memories` : 'Long-term memory' },
     { id: 'conversations', icon: History, label: 'Conversations', sub: 'Save / load chats' },
     { id: 'overview', icon: Activity, label: 'Overview', sub: 'Memory, status, actions', compactOnly: true },
+    { id: 'devices', icon: Smartphone, label: 'Devices',
+      sub: !saki.isLocal ? 'This device is paired'
+        : saki.devices.length ? `${saki.devices.length} paired` : 'Use SAKI on your phone' },
     { id: 'environment', icon: Settings, label: 'Environment', sub: 'Settings & config' },
     { id: 'logs', icon: TriangleAlert, label: 'Error Logs',
       sub: errorCount ? `${errorCount} error${errorCount === 1 ? '' : 's'}` : 'No problems' },

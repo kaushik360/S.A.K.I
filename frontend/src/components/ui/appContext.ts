@@ -5,7 +5,7 @@ import type { Camera } from '../../hooks/useCamera'
 
 /** The panels a sidebar item can open. */
 export type ViewId =
-  | 'chat' | 'voiceOut' | 'voiceIn' | 'memory' | 'conversations' | 'overview' | 'environment' | 'logs'
+  | 'chat' | 'voiceOut' | 'voiceIn' | 'memory' | 'conversations' | 'overview' | 'devices' | 'environment' | 'logs'
 
 export type Theme = 'dark' | 'light'
 
