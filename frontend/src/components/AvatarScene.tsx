@@ -1,7 +1,7 @@
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { ACESFilmicToneMapping, SRGBColorSpace } from 'three'
-import SakiModel from './SakiModel'
+import AvatarModel from './VrmModel'
 import { CONFIG } from '../config'
 import GridFloor from './GridFloor'
 import FloorRing from './FloorRing'
@@ -71,8 +71,9 @@ function AvatarScene({ signals, isDark, showGrid, orbit, moodLight, faceAnimatio
       {/* Soft coloured light that reflects SAKI's state */}
       {moodLight && <MoodLight signals={signals} />}
 
-      {/* The SAKI 3D model (animated: breathing, head motion, blinking, talking) */}
-      <SakiModel signals={signals} faceAnimation={faceAnimation} onLoaded={onModelLoaded} />
+      {/* SAKI: the VRM avatar (falls back to the old model), animated: breathing,
+          head motion, blinking, eye contact, lip-sync, hair physics */}
+      <AvatarModel signals={signals} faceAnimation={faceAnimation} onLoaded={onModelLoaded} />
 
       {/* Orbit camera: drag to look around (Frontend Controls → 3D, or the O key) */}
       {orbit && <OrbitControls enableDamping dampingFactor={0.05} minDistance={1} maxDistance={10} />}

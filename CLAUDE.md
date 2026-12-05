@@ -47,7 +47,7 @@ All Python lives flat in `src/`, and modules import each other by bare name (`fr
 
 Flow per chat turn: retrieve relevant memories, call the AI with history plus memories, reply, optionally speak it, then extract memories (in the browser: in the background after the reply). History is trimmed to `MAX_HISTORY` and must start with a `user` message.
 
-Frontend (`frontend/src`): `App.tsx` holds UI state and layout insets; `components/ui/` is the dashboard (sidebar, panels, right column, input bar); `hooks/useSakiSocket.ts` owns the WebSocket and all server data; `services/audioPlayer.ts` plays streamed speech and measures loudness; `components/SakiModel.tsx` + `avatarMotion.ts` + `faceOverlay.ts` animate the rigged model (bones, blink shader, `mouthOpen` morph target). Replies render through `react-markdown` (no raw HTML).
+Frontend (`frontend/src`): `App.tsx` holds UI state and layout insets; `components/ui/` is the dashboard (sidebar, panels, right column, input bar); `hooks/useSakiSocket.ts` owns the WebSocket and all server data; `services/audioPlayer.ts` plays streamed speech and measures loudness; `components/VrmModel.tsx` shows SAKI as a VRM (`public/models/saki.vrm`, made in VRoid Studio; `@pixiv/three-vrm` pinned 3.5.5): `AvatarMotion` on the VRM's normalized humanoid bones (`rigFromBones`), relaxed arms, VRM blink, lip-sync via the `aa/ih/ou/ee/oh` expressions, eyes on the camera (`vrm.lookAt`), spring-bone physics (`vrm.update`). If the VRM fails to load (or `CONFIG.AVATAR.USE_VRM` is false) it lazy-loads the old `components/SakiModel.tsx` + `avatarMotion.ts` + `faceOverlay.ts` (rigged GLB: bones, blink shader, `mouthOpen` morph target). Replies render through `react-markdown` (no raw HTML).
 
 ## Gotchas
 

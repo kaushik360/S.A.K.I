@@ -36,6 +36,10 @@ export const CONFIG = {
 
   // Avatar behaviour
   AVATAR: {
+    // SAKI as a VRM avatar (made in VRoid Studio), see components/VrmModel.tsx.
+    // false, or a missing/broken file, = the old rigged GLB (MODEL_PATH).
+    USE_VRM: true,
+    VRM_PATH: '/models/saki.vrm',
     // Soft coloured light on SAKI's face: green = listening to you,
     // blue = thinking, warm = speaking. Default for the dashboard switch
     // (Environment → Display), which remembers your choice per browser.

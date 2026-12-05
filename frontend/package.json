@@ -9,6 +9,7 @@
     "inspect-model": "node scripts/inspect-glb.mjs"
   },
   "dependencies": {
+    "@pixiv/three-vrm": "3.5.5",
     "@react-three/drei": "^9.117.3",
     "@react-three/fiber": "^8.17.10",
     "lucide-react": "^0.460.0",

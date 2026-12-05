@@ -40,9 +40,20 @@ export interface AvatarRig {
 /** Find the bones in a loaded model. Returns null for a model without the rig. */
 export function findRig(root: Object3D): AvatarRig | null {
   root.updateWorldMatrix(true, true)
+  return rigFromBones({
+    spine: root.getObjectByName('spine') ?? null,
+    chest: root.getObjectByName('chest') ?? null,
+    neck: root.getObjectByName('neck') ?? null,
+    head: root.getObjectByName('head') ?? null,
+  })
+}
 
-  const prepare = (name: string): RigBone | null => {
-    const bone = root.getObjectByName(name)
+/**
+ * Build the rig from bones you already have (e.g. a VRM's humanoid bones,
+ * see VrmModel.tsx). World matrices must be up to date. Null if any is missing.
+ */
+export function rigFromBones(bones: Record<'spine' | 'chest' | 'neck' | 'head', Object3D | null>): AvatarRig | null {
+  const prepare = (bone: Object3D | null): RigBone | null => {
     if (!bone || !bone.parent) return null
     const toParent = bone.parent.getWorldQuaternion(new Quaternion()).invert()
     return {
@@ -55,8 +66,8 @@ export function findRig(root: Object3D): AvatarRig | null {
     }
   }
 
-  const spine = prepare('spine'), chest = prepare('chest')
-  const neck = prepare('neck'), head = prepare('head')
+  const spine = prepare(bones.spine), chest = prepare(bones.chest)
+  const neck = prepare(bones.neck), head = prepare(bones.head)
   return spine && chest && neck && head ? { spine, chest, neck, head } : null
 }
 
