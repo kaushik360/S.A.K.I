@@ -1,0 +1,16 @@
+{
+  "name": "saki-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SAKI on the Windows desktop: a transparent, always-on-top window with only the avatar (see docs/DESKTOP_MATE_PLAN.md).",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.2.1"
+  },
+  "dependencies": {
+    "koffi": "^3.4.0"
+  }
+}

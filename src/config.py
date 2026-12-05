@@ -77,6 +77,11 @@ class Config:
     # How long a Yes/No card for a risky action stays valid.
     ACTION_CONFIRM_SECONDS = 120
 
+    # Desktop app: SAKI comments now and then on the app you switch to
+    # (opt-in in her menu; only the window title and app name are sent).
+    # At most one comment per COMMENT_MIN_SECONDS per connection.
+    COMMENT_MIN_SECONDS = 180
+
     # SAKI Personality
     SAKI_NAME = "SAKI"
     SYSTEM_PROMPT = textwrap.dedent("""

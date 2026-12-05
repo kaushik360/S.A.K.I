@@ -442,6 +442,9 @@ export function useSakiSocket() {
   }
 
   /** Stop the current spoken reply (here and on the server). */
+  /** Desktop app: you switched to this window (opt-in); SAKI may comment on it. */
+  const commentOnWindow = (app: string, title: string) => send({ type: 'window_comment', app, title })
+
   const stopSpeaking = () => {
     player.stop()
     send({ type: 'stop_speech' })
@@ -500,7 +503,7 @@ export function useSakiSocket() {
     authState, authError, isLocal, pairing, devices, remoteUrl,
     pairWithCode, startPairing, cancelPairing, revokeDevice, refreshDevices,
     memoryStats, memories, conversations, logs, environment,
-    sendMessage, sendAudio, setVoice, stopSpeaking, clearChat,
+    sendMessage, sendAudio, setVoice, stopSpeaking, clearChat, commentOnWindow,
     refreshMemories, deleteMemory, refreshConversations, saveConversation, loadConversation,
     resetSession, refreshLogs, clearLogs, refreshEnvironment, getSpeechLevel,
   }

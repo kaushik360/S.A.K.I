@@ -43,6 +43,12 @@ MESSAGE FORMAT
                                                 at in the background, at most once per
                                                 Config.LIVE_MIN_SECONDS (extras are ignored)
         <binary frame>                          a voice recording (webm/ogg/mp4/wav/mp3)
+        {"type": "window_comment", "app": "Code", "title": "main.js - SAKI"}
+                                                desktop app: you switched to this window;
+                                                SAKI may say one line about it (an
+                                                assistant_message). Not added to history
+                                                or memory; at most one per
+                                                Config.COMMENT_MIN_SECONDS
         {"type": "set_voice", "enabled": true}  turn spoken replies on/off
         {"type": "stop_speech"}                 stop the current spoken reply
         {"type": "clear"}                       start a fresh conversation
@@ -447,7 +453,8 @@ async def chat_socket(ws: WebSocket):
     #                 id -> (name, args, summary, time asked)
     conn = {"open": True, "voice": False, "reply_id": 0, "speaking_id": None, "frame": None,
             "live": False, "live_notes": None, "live_busy": False, "live_last": 0.0,
-            "pending_actions": {}, "acted_last_turn": False}
+            "pending_actions": {}, "acted_last_turn": False,
+            "comment_busy": False, "comment_last": 0.0}
     session_id = uuid.uuid4().hex[:8]
     app.state.connections += 1
     print(f"🔌 Client connected   [{session_id}] ({app.state.connections} open)")
@@ -681,6 +688,9 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
         # The frame for the voice recording that comes next (see handle_audio).
         image, mime = decode_image(msg.get("image"))
         conn["frame"] = (image, mime, bool(msg.get("look"))) if image else None
+
+    elif msg_type == "window_comment":
+        start_window_comment(ws, conn, msg.get("app"), msg.get("title"))
 
     elif msg_type == "user_message":
         text = msg.get("text")
@@ -962,6 +972,54 @@ def start_live_glance(ws: WebSocket, conn: dict, image_data) -> None:
         if live_budget_low():
             conn["live"], conn["live_notes"] = False, None
             await safe_send(ws, conn, "live_state", enabled=False, reason=live_budget_message())
+
+    run_in_background(run())
+
+
+COMMENT_PROMPT = (
+    "(Not a message from the user. The desktop app noticed the user just switched to "
+    "this window on their PC: app \"{app}\", window title \"{title}\". Say ONE short, "
+    "casual line about it, like a friend glancing over: curious, playful or encouraging. "
+    "At most 15 words. Don't ask for anything, don't quote the title word for word, "
+    "and never mention apps or windows being detected. If there's nothing natural "
+    "to say, reply with just: -)"
+)
+
+
+def start_window_comment(ws: WebSocket, conn: dict, app_name, title) -> None:
+    """
+    Desktop app: the user switched to another window (opt-in in SAKI's menu).
+    She says one line about it, in the background. Only the app name and the
+    window title arrive here; the line is not added to the conversation
+    history or memory extraction, so window titles are never stored.
+    """
+    if not isinstance(app_name, str) or not isinstance(title, str):
+        return
+    app_name, title = app_name.strip()[:80], title.strip()[:200]
+    if not title or conn["comment_busy"]:
+        return
+    now = asyncio.get_running_loop().time()
+    if conn["comment_last"] and now - conn["comment_last"] < Config.COMMENT_MIN_SECONDS:
+        return
+    conn["comment_busy"], conn["comment_last"] = True, now
+    prompt = COMMENT_PROMPT.format(app=app_name.replace('"', "'"), title=title.replace('"', "'"))
+
+    async def run():
+        try:
+            reply = await asyncio.to_thread(app.state.parts["ai_handler"].get_response, prompt)
+        except Exception as e:
+            log_event("warning", "comment", f"Window comment failed: {e}")
+            return
+        finally:
+            conn["comment_busy"] = False
+        reply = (reply or "").strip()
+        if not reply or reply.strip("-. ") == "" or conn["speaking_id"] is not None:
+            return   # nothing to say, or she's already talking
+        conn["reply_id"] += 1
+        reply_id = conn["reply_id"]
+        await safe_send(ws, conn, "assistant_message", reply_id=reply_id, text=reply, memories_used=0)
+        if conn["voice"] and app.state.tts is not None:
+            start_speech(ws, conn, reply_id, reply)
 
     run_in_background(run())
 

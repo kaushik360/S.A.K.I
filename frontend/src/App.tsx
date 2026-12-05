@@ -3,6 +3,7 @@ import AvatarScene from './components/AvatarScene'
 import ModelDebugPanel from './components/ModelDebugPanel'
 import ErrorBoundary from './components/ErrorBoundary'
 import type { Insets } from './components/CameraLayout'
+import { isGreeting } from './components/avatarPoses'
 import { AppContext, type AppState, type Theme, type ViewId } from './components/ui/appContext'
 import { Brand, Clock, StatusBar, ThemeSwitch } from './components/ui/Chrome'
 import { Sidebar } from './components/ui/Sidebar'
@@ -111,6 +112,11 @@ function App() {
 
   const onModelLoaded = useCallback(() => setModelLoaded(true), [])
 
+  // Each time you greet her (hi / hello / namaste...), this goes up and she waves.
+  const greetings = useMemo(
+    () => saki.messages.filter(m => m.role === 'user' && isGreeting(m.text)).length,
+    [saki.messages])
+
   const appState: AppState = {
     saki, recorder, camera, modelLoaded,
     theme, setTheme, showGrid, setShowGrid, orbit, setOrbit, showDebug, setShowDebug,
@@ -129,6 +135,7 @@ function App() {
               getSpeechLevel: saki.getSpeechLevel,
               listening: recorder.recording,
               getListenLevel: recorder.getLevel,
+              greetings,
             }}
             isDark={theme === 'dark'}
             showGrid={showGrid}

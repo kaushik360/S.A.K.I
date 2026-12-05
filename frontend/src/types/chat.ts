@@ -129,6 +129,8 @@ export type ClientMessage =
   | { type: 'revoke_device'; id: string }
   | { type: 'live_frame'; image: string }
   | { type: 'set_voice'; enabled: boolean }
+  // desktop app: you switched to this window; SAKI may say one line about it
+  | { type: 'window_comment'; app: string; title: string }
   | { type: 'stop_speech' }
   | { type: 'clear' }
   | { type: 'ping' }

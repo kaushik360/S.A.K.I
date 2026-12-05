@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm'
 import { CONFIG } from '../config'
 import { AvatarMotion, rigFromBones } from './avatarMotion'
+import { VrmPoser } from './avatarPoses'
 import type { AvatarSignals } from '../types/avatar'
 
 /**
@@ -30,12 +31,13 @@ interface ModelProps {
   signals: AvatarSignals
   onLoaded?: () => void
   faceAnimation?: boolean
+  // Tells the scene the VRM is showing, so it can use VRM-friendly lighting.
+  onVrmShown?: (shown: boolean) => void
+  // Camera field of view in degrees (default CONFIG.CAMERA.FOV). The desktop app
+  // uses a narrow one (a long lens, far away): nearly flat, so legs pointing at
+  // you while she sits don't stretch down past the bottom of her window.
+  fov?: number
 }
-
-// Arm pose: rotate the upper arms down from the T-pose (radians, ~68°).
-const ARM_DOWN = 1.18
-// Slight bend at the elbows so the arms don't look stiff.
-const ELBOW_BEND = 0.12
 
 type MouthShape = 'aa' | 'ih' | 'ou' | 'ee' | 'oh'
 const MOUTH_SHAPES: MouthShape[] = ['aa', 'ih', 'ou', 'ee', 'oh']
@@ -92,7 +94,13 @@ class VrmFace {
       this.mouth[shape] += (target - this.mouth[shape]) * ease(18)
       em.setValue(shape, this.mouth[shape])
     }
+
+    // Desktop app: surprised while picked up or falling (no-op if the model has no such expression).
+    const startled = s.body === 'held' || s.body === 'falling' ? 0.85 : 0
+    this.surprised += (startled - this.surprised) * ease(startled ? 10 : 4)
+    if (em.getExpression('surprised')) em.setValue('surprised', this.surprised)
   }
+  private surprised = 0
 
   /** Face animation switched off: neutral face. */
   rest() {
@@ -103,7 +111,7 @@ class VrmFace {
   }
 }
 
-function VrmContent({ signals, onLoaded, faceAnimation = true }: ModelProps) {
+function VrmContent({ signals, onLoaded, faceAnimation = true, onVrmShown, fov: fovProp }: ModelProps) {
   const { camera } = useThree()
   const gltf = useLoader(GLTFLoader, CONFIG.AVATAR.VRM_PATH, (loader) => {
     loader.register((parser) => new VRMLoaderPlugin(parser))
@@ -113,6 +121,7 @@ function VrmContent({ signals, onLoaded, faceAnimation = true }: ModelProps) {
 
   const motionRef = useRef<AvatarMotion | null>(null)
   const faceRef = useRef<VrmFace | null>(null)
+  const poserRef = useRef<VrmPoser | null>(null)
   const lookTarget = useRef(new THREE.Object3D())
   const signalsRef = useRef(signals)
   signalsRef.current = signals
@@ -121,19 +130,35 @@ function VrmContent({ signals, onLoaded, faceAnimation = true }: ModelProps) {
 
   useEffect(() => {
     // Make the model lighter and face the camera (old VRM 0.x models face backwards).
-    VRMUtils.removeUnnecessaryVertices(gltf.scene)
-    VRMUtils.combineSkeletons(gltf.scene)
-    VRMUtils.rotateVRM0(vrm)
+    // The loaded model is cached, so after a remount (hot reload, React dev
+    // double-run) it's the same object: these must only ever run once.
+    if (!gltf.userData.sakiPrepared) {
+      gltf.userData.sakiPrepared = true
+      VRMUtils.removeUnnecessaryVertices(gltf.scene)
+      VRMUtils.combineSkeletons(gltf.scene)
+      VRMUtils.rotateVRM0(vrm)
+    }
     // Skinned meshes move away from their original bounds; never hide them by mistake.
-    vrm.scene.traverse((obj) => { obj.frustumCulled = false })
+    // VRoid's toon (MToon) colors are painted for no tone mapping: the scene's
+    // ACES filmic tone mapping turned her skin gray-white (measured 234,228,225
+    // instead of a warm 228,209,198), so her materials skip it.
+    vrm.scene.traverse((obj) => {
+      obj.frustumCulled = false
+      const mesh = obj as THREE.Mesh
+      if (mesh.isMesh) {
+        for (const mat of ([] as THREE.Material[]).concat(mesh.material)) {
+          mat.toneMapped = false
+          mat.needsUpdate = true
+        }
+      }
+    })
 
-    // Relaxed arms instead of the T-pose (normalized bones: rest = T-pose, no rotation).
+    // Arms: VrmPoser (avatarPoses.ts) poses them every frame. Start relaxed,
+    // not in the T-pose, so the first frame and the camera framing are right.
     const bone = (name: Parameters<NonNullable<VRM['humanoid']>['getNormalizedBoneNode']>[0]) =>
       vrm.humanoid?.getNormalizedBoneNode(name) ?? null
-    bone('leftUpperArm')?.rotation.set(0, 0, -ARM_DOWN)
-    bone('rightUpperArm')?.rotation.set(0, 0, ARM_DOWN)
-    bone('leftLowerArm')?.rotation.set(0, -ELBOW_BEND, 0)
-    bone('rightLowerArm')?.rotation.set(0, ELBOW_BEND, 0)
+    poserRef.current = new VrmPoser(vrm)
+    poserRef.current.update(0, 0.016, signalsRef.current, signalsRef.current.greetings)
     vrm.update(0)
 
     // Stand her on the floor (feet at Y=0) and frame the camera on her.
@@ -148,7 +173,9 @@ function VrmContent({ signals, onLoaded, faceAnimation = true }: ModelProps) {
     const cropHeight = height * CONFIG.FRAMING.BOTTOM_CROP
     const visibleHeight = height - cropHeight
     const visibleCenterY = cropHeight + visibleHeight / 2
-    const fov = CONFIG.CAMERA.FOV * (Math.PI / 180)
+    const fovDeg = fovProp ?? CONFIG.CAMERA.FOV
+    if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) (camera as THREE.PerspectiveCamera).fov = fovDeg
+    const fov = fovDeg * (Math.PI / 180)
     const distance = (visibleHeight / 2 / Math.tan(fov / 2)) * CONFIG.FRAMING.PADDING
     camera.position.set(0, visibleCenterY, distance)
     camera.lookAt(0, visibleCenterY, 0)
@@ -169,7 +196,11 @@ function VrmContent({ signals, onLoaded, faceAnimation = true }: ModelProps) {
     if (vrm.lookAt) vrm.lookAt.target = lookTarget.current
     // Start the hair/clothes physics from this pose, not from the T-pose.
     vrm.springBoneManager?.reset()
+    // Development only (npm run dev): lets the browser console force a pose to check it.
+    if (import.meta.env.DEV) Object.assign(window, { __saki: { vrm, poser: poserRef.current, camera, THREE } })
+    onVrmShown?.(true)
     onLoaded?.()
+    return () => onVrmShown?.(false)
   }, [gltf, vrm, camera])  // eslint-disable-line react-hooks/exhaustive-deps
 
   useFrame((state, delta) => {
@@ -177,6 +208,7 @@ function VrmContent({ signals, onLoaded, faceAnimation = true }: ModelProps) {
     const t = state.clock.elapsedTime
     const s = signalsRef.current
     motionRef.current?.update(t, dt, s)
+    poserRef.current?.update(t, dt, s, s.greetings)
 
     // Eyes: look at you (the camera); while thinking, glance up and to the side.
     const target = lookTarget.current
