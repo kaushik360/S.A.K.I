@@ -14,7 +14,7 @@
 ![Groq](https://img.shields.io/badge/AI-Groq-F55036)
 ![Blender](https://img.shields.io/badge/Blender-5.2-F5792A?logo=blender&logoColor=white)
 
-<img src="docs/images/dashboard.png" alt="SAKI dashboard: the 3D avatar standing on a glowing ring, surrounded by chat, memory and status panels" width="100%">
+<img src="docs/images/dashboard.png" alt="SAKI dashboard: the 3D VRoid avatar standing on a glowing ring over a grid floor, surrounded by chat, memory and status panels" width="100%">
 
 </div>
 
@@ -29,6 +29,7 @@
 | 🧍 **Feels alive** | A rigged 3D avatar that breathes, looks around, leans in while you talk, tilts her head while thinking and nods as she speaks. |
 | 👁️ **Can see you** | Turn on your camera and ask "what am I holding?" or press 👁 Look. Or switch on **Live mode** and she keeps watching: the browser spots changes itself and she glances only when something changes, within Groq's free limits. Pictures are never stored. |
 | 🖱️ **Controls your PC** | "Spotify khol do", "close this tab", "volume 30", "next song", "battery kitna hai?": she opens and closes apps, browser tabs, searches, controls volume and music, and can lock, sleep, restart or shut down. Closing apps and power actions always ask you Yes/No first. |
+| 🪟 **Lives on your desktop** | A small SAKI stands on your taskbar, above all your apps. Pick her up and throw her, and she sits on your windows and rides along when you move them. She follows your mouse, walks around, dances, laughs, gets dizzy when shaken, peeks from the screen edge and dozes off when you're away. She says her lines out loud and answers in speech bubbles. |
 | 📱 **On your phone too** | The full dashboard on your phone, at home or on mobile data, through your own private Tailscale network. A new phone pairs once with a 6-digit code from the PC; you can remove it any time. See [`docs/PHONE_ACCESS.md`](docs/PHONE_ACCESS.md). |
 | 😊 **Real facial animation** | She blinks, and her mouth is real geometry with teeth and a tongue, opening with the loudness of her voice. |
 | 🖥️ **A proper dashboard** | Chat with markdown, memory browser, saved conversations, live system status, settings and error logs, in dark or light mode, on desktop, tablet or phone. |
@@ -57,6 +58,18 @@ The same Python core also powers a **terminal version** (`python src\main.py`).
 
 ---
 
+## SAKI on your desktop
+
+<img src="docs/images/desktop.png" alt="SAKI on a Windows desktop: waving on the taskbar, sitting on top of an app window, held up by the mouse cursor, and dancing" width="100%">
+
+A transparent, always-on-top Electron window that is her body. Clicks go through to your
+apps everywhere except on her. **Click** her to chat, **drag** her to pick her up, **right-click**
+for her menu (size, walking on her own, dance, comments on what you're doing, quit), and
+press **Ctrl+Alt+Space** (or `SAKI_TALK_KEY`) to talk. Details in
+[`docs/DESKTOP_MATE_PLAN.md`](docs/DESKTOP_MATE_PLAN.md).
+
+---
+
 ## Quick start
 
 **Requirements:** Windows, Python 3.10, Node.js 18+, a [Groq](https://console.groq.com) API key (and a [Fish Audio](https://fish.audio) key for her voice).
@@ -78,6 +91,11 @@ python src\api_server.py        # backend  → http://127.0.0.1:8000
 npm --prefix frontend run dev   # frontend → open http://localhost:5173
 ```
 
+**SAKI on your desktop:** double-click a shortcut to `desktop\launch.vbs` (target
+`wscript.exe "<repo>\desktop\launch.vbs"`, icon `desktop\saki.ico`). It starts everything
+hidden, puts her on your desktop, and stops everything again when you choose **Quit** in her
+menu. Run `npm --prefix desktop install` once first.
+
 Something not working? See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
 
 ---
@@ -89,7 +107,8 @@ Something not working? See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
 | **AI** | Groq `openai/gpt-oss-20b` (chat + memory extraction), Groq Whisper (speech-to-text), Groq `qwen/qwen3.8-27b` (vision) |
 | **Voice** | Fish Audio text-to-speech, streamed as MP3 pieces; Web Audio loudness metering |
 | **Backend** | Python 3.10, FastAPI, WebSockets, JSON storage with backups |
-| **Frontend** | React 18, TypeScript, Vite, Three.js / React Three Fiber, react-markdown, lucide icons |
+| **Frontend** | React 18, TypeScript, Vite, Three.js / React Three Fiber, `@pixiv/three-vrm` (VRoid avatar), react-markdown, lucide icons |
+| **Desktop** | Electron (transparent always-on-top window, physics), koffi → user32 for window edges |
 | **3D pipeline** | Headless Blender 5.2 scripts: rig + weights, mouth cut with teeth/tongue, face landmark scanning |
 
 ---
@@ -99,8 +118,10 @@ Something not working? See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
 ```
 S.A.K.I/
 ├── src/                  Python backend (api_server, saki_core, memory, voice, terminal app)
-├── frontend/             React dashboard + 3D avatar
-│   └── public/models/    saki.glb (original) · saki_rigged.glb (rigged, with mouth)
+├── frontend/             React dashboard + 3D avatar (also the desktop page, ?mode=desktop)
+│   ├── public/models/    saki.vrm (VRoid avatar) · saki_rigged.glb (older fallback)
+│   └── public/sounds/    recorded voice lines for the desktop app
+├── desktop/              Electron app: SAKI on the Windows desktop + no-terminal launcher
 ├── tools/blender/        rig_saki.py · face_landmarks.py
 └── docs/                 troubleshooting, integration report, learning notes
 ```
@@ -116,6 +137,8 @@ S.A.K.I/
 - [x] Dashboard UI
 - [x] Living 3D avatar: rig, blinking, real mouth
 - [x] Cleanup: pinned dependencies, settings and error-log panels
+- [x] VRoid avatar with poses, gestures and expressions
+- [x] SAKI on the desktop: physics, sitting on windows, walking, animations, voice lines
 - [ ] Proactive features: reminders and check-ins
 - [ ] Smarter memory search (meaning, not just keywords)
 - [ ] Smart home integration
