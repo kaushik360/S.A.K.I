@@ -14,7 +14,7 @@ function GridFloor({ isDark }: GridFloorProps) {
     // Dark: subtle blue lines with a brighter centre cross (sci-fi look).
     // Light: soft grey-blue lines.
     const centerLineColor = isDark ? '#3d86b8' : '#6f8aa6'
-    const gridLineColor = isDark ? '#1b3346' : '#b9c7d6'
+    const gridLineColor = isDark ? '#274762' : '#b9c7d6'
 
     const grid = new THREE.GridHelper(size, divisions, centerLineColor, gridLineColor)
     grid.position.set(0, 0, 0)
