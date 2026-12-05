@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import type { PerspectiveCamera, WebGLRenderer } from 'three'
-import type { BodyState } from './types/avatar'
+import type { BodyState, Gesture, GestureName } from './types/avatar'
 import AvatarModel from './components/VrmModel'
 import ErrorBoundary from './components/ErrorBoundary'
 import { isGreeting } from './components/avatarPoses'
 import { useSakiSocket } from './hooks/useSakiSocket'
 import { useVoiceRecorder } from './hooks/useVoiceRecorder'
+import { VoiceLines, type LineName } from './services/voiceLines'
 
 /**
  * SAKI on the Windows desktop (?mode=desktop), shown by the Electron app in
@@ -30,6 +31,9 @@ interface SakiDesktopBridge {
   setInteractive: (on: boolean) => void
   onTalk: (cb: () => void) => () => void
   talkKey: () => Promise<string>
+  onGesture?: (cb: (name: GestureName) => void) => () => void
+  onCursor?: (cb: (p: { x: number; y: number }) => void) => () => void
+  setAsleep?: (on: boolean) => void
 }
 declare global {
   interface Window { sakiDesktop?: SakiDesktopBridge }
@@ -40,7 +44,22 @@ declare global {
 const BUBBLE_SPACE = 170
 // The camera framing leaves empty space above her head inside the canvas:
 // the bubble area reaches this far down into it, so the bubble sits on her head.
+// (At 100% size; it scales with her, see useAvatarScale.)
 const HEAD_GAP = 90
+// Avatar canvas height at 100% size (BASE_AVATAR_HEIGHT in desktop/main.js).
+const BASE_AVATAR_HEIGHT = 640
+
+/** Her size (menu "Size" in desktop/main.js resizes the window): canvas height / 100% height. */
+function useAvatarScale() {
+  const read = () => Math.max(0.1, (window.innerHeight - BUBBLE_SPACE) / BASE_AVATAR_HEIGHT)
+  const [scale, setScale] = useState(read)
+  useEffect(() => {
+    const onResize = () => setScale(read())
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  return scale
+}
 // Share of the canvas height to shift her down, so her feet touch the
 // bottom edge (the framing in VrmModel leaves ~10% padding below the feet).
 const FEET_SHIFT = 0.075
@@ -163,8 +182,37 @@ function useDesktopMouse(glRef: React.MutableRefObject<WebGLRenderer | null>, on
 const plain = (text: string) =>
   text.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>]+/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim()
 
-// What she says when you pick her up.
-const HELD_LINES = ['Whoa!', 'Hey, put me down!', 'Eek!', 'Where are we going?', 'Careful!']
+// What she says when you pick her up (text + recorded voice line, services/voiceLines.ts).
+const HELD_LINES: { text: string; sound: LineName }[] = [
+  { text: 'Whoa!', sound: 'held-whoa' },
+  { text: 'Hey, put me down!', sound: 'held-hey-put-me-down' },
+  { text: 'Put me down!', sound: 'held-put-me-down' },
+  { text: 'Eek!', sound: 'held-eek' },
+  { text: 'Where are we going?', sound: 'held-where-are-we-going' },
+  { text: 'Careful!', sound: 'held-careful' },
+]
+// Lines that go with some gestures.
+const GESTURE_LINES: Partial<Record<GestureName, string>> = {
+  dizzy: '@_@ everything’s spinning…', goodbye: 'Bye bye! 👋', trip: 'Oops!', wake: 'Hm? Oh, hi!', dance: '♪ ♫',
+}
+// Their recorded voice lines (yawning/dozing has none yet).
+const GESTURE_SOUNDS: Partial<Record<GestureName, LineName>> = {
+  dizzy: 'dizzy', goodbye: 'goodbye', trip: 'trip', wake: 'wake', dance: 'dance',
+}
+const ALL_LINES: LineName[] = [...HELD_LINES.map(l => l.sound), 'dizzy', 'goodbye', 'trip', 'wake', 'dance', 'error-backend', 'error-short']
+// Her reply laughs / cheers = she laughs / bounces. You ask for a dance = she dances.
+const LAUGH = /\b(haha+|hehe+|lol|lmao)\b|😂|🤣|😆|😄/i
+const CHEER = /\b(yay+|woo+hoo+|awesome|amazing|yess+|congrat\w*)\b|🎉|🥳/i
+const DANCE = /\b(dance|dancing|nacho|naacho|naach\w*)\b/i
+// Dozing off: nobody near and nothing happening for this long.
+const DOZE_MS = 3 * 60 * 1000
+// The mouse this close (px) to her wakes her up.
+const WAKE_RANGE = 350
+// Her eyes follow the mouse while it moved in the last FOLLOW_MS and is within FOLLOW_RANGE px.
+const FOLLOW_MS = 6000
+const FOLLOW_RANGE = 900
+// Where her gaze rests when not following (canvas -1..1 coordinates: in front of her face).
+const GAZE_REST = { x: 0, y: 0.6 }
 
 type Bubble = { text: string; kind: 'reply' | 'status' | 'error' } | null
 
@@ -172,6 +220,23 @@ export default function DesktopApp() {
   const saki = useSakiSocket()
   const recorder = useVoiceRecorder()
   const glRef = useRef<WebGLRenderer | null>(null)
+
+  // ---- Recorded voice lines (no TTS). While one plays she "speaks" (lip-sync).
+  const lines = useMemo(() => new VoiceLines(), [])
+  const [linePlaying, setLinePlaying] = useState(false)
+  useEffect(() => {
+    lines.onPlaying = setLinePlaying
+    lines.preload(ALL_LINES)
+    return () => lines.stop()
+  }, [lines])
+  const speakingRef = useRef(false)
+  speakingRef.current = saki.speaking
+  /** Play a line unless she's speaking a reply right now. */
+  const playLine = useCallback((name: LineName) => {
+    if (!speakingRef.current) void lines.play(name)
+  }, [lines])
+  const getSpeechLevel = useCallback(
+    () => Math.max(saki.getSpeechLevel(), lines.getLevel()), [saki.getSpeechLevel, lines])
 
   // Spoken replies: the server starts every connection with voice off, so turn it on
   // as soon as it says voice is available (also after a reconnect).
@@ -184,10 +249,22 @@ export default function DesktopApp() {
   const [chatOpen, setChatOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
+  // ---- One-off gestures (avatarGestures.ts). A new id = play it once.
+  const [gesture, setGesture] = useState<Gesture | undefined>(undefined)
+  const gestureId = useRef(0)
+  const sayRef = useRef<(text: string, ms: number, sound?: LineName) => void>(() => {})
+  const play = useCallback((name: GestureName) => {
+    setGesture({ name, id: ++gestureId.current })
+    const line = GESTURE_LINES[name]
+    if (line) sayRef.current(line, name === 'dance' ? 6000 : 2200, GESTURE_SOUNDS[name])
+  }, [])
+  useEffect(() => window.sakiDesktop?.onGesture?.(play), [play])
+
   const openChat = useCallback(() => {
+    play('tilt')
     setChatOpen(true)
     window.sakiDesktop?.setInteractive(true)   // catch the mouse + keyboard focus
-  }, [])
+  }, [play])
   const closeChat = useCallback(() => {
     setChatOpen(false)
     setDraft('')
@@ -199,8 +276,8 @@ export default function DesktopApp() {
   const submit = () => {
     const text = draft.trim()
     if (!text) return closeChat()
-    if (saki.sendMessage(text)) closeChat()
-    else setBubble({ text: "I can't reach my brain right now (is the backend running?)", kind: 'error' })
+    if (saki.sendMessage(text)) { closeChat(); play('nod') }
+    else { setBubble({ text: "I can't reach my brain right now (is the backend running?)", kind: 'error' }); playLine('error-backend') }
   }
 
   // ---- Comments on the window you switched to (opt-in in her menu; main.js only
@@ -208,13 +285,72 @@ export default function DesktopApp() {
   const busyRef = useRef(false)
   busyRef.current = chatOpen || recorder.recording || saki.speaking || saki.sakiState !== 'idle'
   useEffect(() => window.sakiDesktop?.onFocus?.(({ app, title }) => {
-    if (!busyRef.current) saki.commentOnWindow(app, title)
+    if (!busyRef.current && !asleepRef.current) saki.commentOnWindow(app, title)   // not while she dozes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [])
+
+  // ---- Dozing off: after DOZE_MS with nothing going on she yawns and nods off;
+  // the mouse coming near (or anything happening) wakes her up.
+  const [asleep, setAsleep] = useState(false)
+  const asleepRef = useRef(false)          // true from the yawn on
+  const lastActive = useRef(Date.now())
+  const poke = useCallback(() => {
+    lastActive.current = Date.now()
+    if (!asleepRef.current) return
+    asleepRef.current = false
+    setAsleep(false)
+    window.sakiDesktop?.setAsleep?.(false)
+    play('wake')
+  }, [play])
+
+  // ---- Your mouse (from desktop/main.js, px relative to her window).
+  const cursorRef = useRef<{ x: number; y: number; t: number } | null>(null)
+  useEffect(() => window.sakiDesktop?.onCursor?.((p) => {
+    cursorRef.current = { ...p, t: Date.now() }
+    const h = window.innerHeight - BUBBLE_SPACE
+    if (Math.hypot(p.x - window.innerWidth / 2, p.y - (BUBBLE_SPACE + h * 0.5)) < WAKE_RANGE) poke()
+  }), [poke])
+  // Smoothed point her eyes and head follow (canvas -1..1 coordinates), or null = look at you.
+  const gaze = useRef({ ...GAZE_REST, t: 0 })
+  const getCursor = useCallback(() => {
+    const g = gaze.current
+    const now = performance.now()
+    const dt = Math.min(0.1, (now - g.t) / 1000)
+    g.t = now
+    const c = cursorRef.current
+    const w = window.innerWidth, h = window.innerHeight - BUBBLE_SPACE
+    let target = GAZE_REST, active = false
+    if (c && Date.now() - c.t < FOLLOW_MS && Math.hypot(c.x - w / 2, c.y - (BUBBLE_SPACE + h * 0.2)) < FOLLOW_RANGE) {
+      target = { x: (c.x / w) * 2 - 1, y: 1 - ((c.y - BUBBLE_SPACE) / h) * 2 }
+      active = true
+    }
+    const k = 1 - Math.exp(-dt * 10)
+    g.x += (target.x - g.x) * k
+    g.y += (target.y - g.y) * k
+    if (!active && Math.hypot(g.x - GAZE_REST.x, g.y - GAZE_REST.y) < 0.03) return null
+    return { x: g.x, y: g.y }
+  }, [])
 
   // ---- Body state (physics in desktop/main.js).
   const [body, setBody] = useState<BodyState>('standing')
   useEffect(() => window.sakiDesktop?.onBody(setBody), [])
+
+  // Anything happening keeps her awake (or wakes her).
+  useEffect(() => { poke() }, [saki.messages.length, chatOpen, saki.speaking, recorder.recording, saki.sakiState, body, poke])
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (asleepRef.current || busyRef.current || Date.now() - lastActive.current < DOZE_MS) return
+      if (body !== 'standing' && body !== 'sitting') return
+      asleepRef.current = true
+      play('yawn')
+      window.setTimeout(() => {
+        if (!asleepRef.current) return       // woken during the yawn
+        setAsleep(true)
+        window.sakiDesktop?.setAsleep?.(true)
+      }, 2600)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [body, play])
 
   // ---- Speech bubble.
   const [bubble, setBubble] = useState<Bubble>(null)
@@ -223,6 +359,13 @@ export default function DesktopApp() {
     window.clearTimeout(hideTimer.current)
     hideTimer.current = window.setTimeout(() => setBubble(null), ms)
   }, [])
+  // A short line from her (gestures); never cuts off a reply she's still showing.
+  sayRef.current = (text, ms, sound) => {
+    if (bubble?.kind === 'reply' && (saki.speaking || Date.now() - replyShownAt.current < 6000)) return
+    setBubble({ text, kind: 'status' })
+    hideIn(ms)
+    if (sound) playLine(sound)
+  }
 
   // A new reply (or error) from the server.
   const lastSeen = useRef(-1)
@@ -234,14 +377,20 @@ export default function DesktopApp() {
     const fresh = msgs.slice(lastSeen.current)
     lastSeen.current = msgs.length
     const reply = [...fresh].reverse().find(m => m.role === 'assistant' || m.role === 'error')
-    if (!reply) return
+    const askedDance = fresh.some(m => m.role === 'user' && DANCE.test(m.text))
+    if (!reply) { if (askedDance) play('dance'); return }
     const text = plain(reply.text)
     setBubble({ text, kind: reply.role === 'error' ? 'error' : 'reply' })
     replyShownAt.current = Date.now()
+    if (reply.role === 'assistant') {
+      if (askedDance) play('dance')
+      else if (LAUGH.test(reply.text)) play('laugh')
+      else if (CHEER.test(reply.text)) play('bounce')
+    }
     // If she speaks, the bubble stays until she's done (see below); with voice
     // off it stays long enough to read.
     hideIn(Math.max(5000, text.length * 70))
-  }, [saki.messages, hideIn])
+  }, [saki.messages, hideIn, play])
 
   // While she speaks the reply, keep it; hide a few seconds after she stops.
   const wasSpeaking = useRef(false)
@@ -256,6 +405,7 @@ export default function DesktopApp() {
 
   // Status lines: listening / thinking (only when no reply is showing).
   const status = recorder.recording ? 'Listening…'
+    : asleep ? 'Zzz…'
     : saki.sakiState === 'transcribing' ? '…'
     : saki.sakiState === 'thinking' ? '…'
     : saki.sakiState === 'looking' ? '👀'
@@ -265,8 +415,10 @@ export default function DesktopApp() {
   useEffect(() => {
     if (body !== 'held') return
     if (bubble?.kind === 'reply' && Date.now() - replyShownAt.current < 8000) return   // don't cut her off
-    setBubble({ text: HELD_LINES[Math.floor(Math.random() * HELD_LINES.length)], kind: 'status' })
-    hideIn(1800)
+    const line = HELD_LINES[Math.floor(Math.random() * HELD_LINES.length)]
+    setBubble({ text: line.text, kind: 'status' })
+    hideIn(2200)
+    playLine(line.sound)
   }, [body])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- Push-to-talk (global hotkey from desktop/main.js): press = start, press again = send.
@@ -277,7 +429,8 @@ export default function DesktopApp() {
     if (recorder.recording) {
       const result = await recorder.stop()
       if (result.ok) {
-        if (!saki.sendAudio(result.audio)) setBubble({ text: "I can't reach my brain right now.", kind: 'error' })
+        if (!saki.sendAudio(result.audio)) { setBubble({ text: "I can't reach my brain right now.", kind: 'error' }); playLine('error-short') }
+        else play('nod')
       } else if (result.reason) {
         setBubble({ text: result.reason, kind: 'error' }); hideIn(3500)
       }
@@ -298,6 +451,7 @@ export default function DesktopApp() {
     () => saki.messages.filter(m => m.role === 'user' && isGreeting(m.text)).length,
     [saki.messages])
 
+  const avatarScale = useAvatarScale()
   const shown: Bubble = chatOpen ? null : (bubble ?? (status ? { text: status, kind: 'status' } : null))
 
   // Same lighting as the dashboard with the VRM (60%: MToon washes out at full strength).
@@ -306,7 +460,7 @@ export default function DesktopApp() {
     <ErrorBoundary>
       <style>{DESKTOP_CSS}</style>
 
-      <div className="dm-top" style={{ height: BUBBLE_SPACE + HEAD_GAP }}>
+      <div className="dm-top" style={{ height: BUBBLE_SPACE + Math.round(HEAD_GAP * avatarScale) }}>
         {shown && (
           <div className={`dm-bubble dm-${shown.kind}`} key={shown.text}>
             <div className="dm-text">{shown.text}</div>
@@ -345,12 +499,15 @@ export default function DesktopApp() {
         <AvatarModel
           signals={{
             sakiState: saki.sakiState,
-            speaking: saki.speaking,
-            getSpeechLevel: saki.getSpeechLevel,
+            speaking: saki.speaking || linePlaying,
+            getSpeechLevel,
             listening: recorder.recording,
             getListenLevel: recorder.getLevel,
             greetings,
             body,
+            gesture,
+            sleep: asleep ? 1 : 0,
+            getCursor,
           }}
           fov={12}
         />

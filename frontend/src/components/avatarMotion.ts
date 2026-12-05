@@ -1,5 +1,6 @@
 import { Object3D, Quaternion, Vector3 } from 'three'
 import type { AvatarSignals } from '../types/avatar'
+import { GestureClock } from './avatarGestures'
 
 /**
  * Procedural animation for SAKI's rigged model (frontend/public/models/saki_rigged.glb,
@@ -13,6 +14,8 @@ import type { AvatarSignals } from '../types/avatar'
 
 const DEG = Math.PI / 180
 const LIMIT = { yaw: 8, pitch: 5, roll: 4 }   // degrees, whole head+neck
+// Desktop extras (cursor, gestures, dozing) only reach the VRM, which bends fine further.
+const EXTRA_LIMIT = { yaw: 22, pitch: 18, roll: 14 }
 
 // Direction names, in the scene's world space (the model faces +Z, toward the camera).
 const WORLD_UP = new Vector3(0, 1, 0)        // yaw:   turn left/right
@@ -92,6 +95,10 @@ export class AvatarMotion {
   private userLevel = 0                             // smoothed loudness of YOUR voice
   private attention = 0                             // 0 = idle wandering, 1 = focused on you
   private mood = { yaw: 0, pitch: 0, roll: 0, lean: 0 }  // smoothed state pose
+  private gestures = new GestureClock()
+  private follow = { yaw: 0, pitch: 0 }             // smoothed turn toward your mouse
+  private sleep = 0
+  private peek = 0                                  // -1 peeking from the left edge .. 1 right
 
   /** amount: 1 = normal, smaller = calmer (used for "reduce motion"). */
   constructor(private rig: AvatarRig, private amount = 1) {}
@@ -138,24 +145,82 @@ export class AvatarMotion {
     const nodAlong = 2.2 * Math.min(1, this.userLevel * 1.5) * (0.5 + 0.5 * Math.sin(t * 2.4))
     const roam = 1 - 0.75 * this.attention   // less looking around while focused on you
 
+    // Desktop extras: following your mouse, dozing, peeking, one-off gestures.
+    const extra = this.extras(t, dt, s)
+    const awake = 1 - this.sleep
+
     // Head + neck: idle look-around + state pose + nodding with her / your voice.
-    const yaw = clamp(a * (3 * roam * wander(t, 1) + this.mood.yaw + 2 * talk * Math.sin(t * 1.7)), LIMIT.yaw)
-    const pitch = clamp(a * (1.5 * roam * wander(t, 4) + this.mood.pitch + 4 * talk + nodAlong), LIMIT.pitch)
-    const roll = clamp(a * (1.2 * roam * wander(t, 7) + this.mood.roll), LIMIT.roll)
+    const yaw = clamp(a * (3 * roam * awake * wander(t, 1) + this.mood.yaw + 2 * talk * Math.sin(t * 1.7)), LIMIT.yaw)
+      + clamp(extra.yaw, EXTRA_LIMIT.yaw)
+    const pitch = clamp(a * (1.5 * roam * awake * wander(t, 4) + this.mood.pitch + 4 * talk + nodAlong), LIMIT.pitch)
+      + clamp(extra.pitch, EXTRA_LIMIT.pitch)
+    const roll = clamp(a * (1.2 * roam * awake * wander(t, 7) + this.mood.roll), LIMIT.roll)
+      + clamp(extra.roll, EXTRA_LIMIT.roll)
     // The neck takes about a third of the motion so the bend is spread out.
     pose(this.rig.neck, yaw * 0.35, pitch * 0.35, roll * 0.35)
     pose(this.rig.head, yaw * 0.65, pitch * 0.65, roll * 0.65)
 
-    // Breathing: shoulders rise and fall every ~4.2 s (chest moves up, carrying neck + head).
-    const breath = (Math.sin((t * 2 * Math.PI) / 4.2) + 1) / 2
+    // Breathing: shoulders rise and fall every ~4.2 s (slower and deeper while dozing).
+    const breath = (Math.sin((t * 2 * Math.PI) / (4.2 + 2 * this.sleep)) + 1) / 2 * (1 + 0.6 * this.sleep)
     const chest = this.rig.chest
     chest.bone.position.copy(chest.restPosition).addScaledVector(chest.yaw, 0.0025 * breath * a)
     pose(chest, 0, -0.6 * breath * a + this.mood.lean * 0.4 * a, 0)
 
-    // Gentle weight shift of the whole upper body.
+    // Gentle weight shift of the whole upper body (+ leaning for peeks/gestures).
     pose(this.rig.spine,
-      0.6 * a * Math.sin((t * 2 * Math.PI) / 9),
-      this.mood.lean * 0.6 * a,
-      0.8 * a * Math.sin((t * 2 * Math.PI) / 7))
+      0.6 * a * Math.sin((t * 2 * Math.PI) / 9) + extra.spineYaw,
+      this.mood.lean * 0.6 * a + extra.spinePitch,
+      0.8 * a * Math.sin((t * 2 * Math.PI) / 7) + extra.spineRoll)
+  }
+
+  /** Head/spine angles (degrees) from the desktop-only signals; all zero on the dashboard. */
+  private extras(t: number, dt: number, s: AvatarSignals) {
+    const ease = (rate: number) => 1 - Math.exp(-dt * rate)
+    const g = this.gestures
+    g.update(t, s.gesture)
+    const out = { yaw: 0, pitch: 0, roll: 0, spineYaw: 0, spinePitch: 0, spineRoll: 0 }
+
+    // Dozing: head droops forward and to the side.
+    this.sleep += ((s.sleep ?? 0) - this.sleep) * ease(s.sleep ? 0.8 : 6)
+    out.pitch += 14 * this.sleep
+    out.roll += 7 * this.sleep
+
+    // Your mouse: she turns her head a little toward it (eyes do the rest, VrmModel.tsx).
+    const c = s.getCursor?.() ?? null
+    const thinking = s.sakiState === 'thinking'
+    const tYaw = c && !thinking ? Math.max(-1, Math.min(1, c.x / 2.5)) * 16 : 0
+    const tPitch = c && !thinking ? Math.max(-1, Math.min(1, -(c.y - 0.6) / 2)) * 9 : 0   // 0.6 = her face height
+    this.follow.yaw += (tYaw - this.follow.yaw) * ease(4)
+    this.follow.pitch += (tPitch - this.follow.pitch) * ease(4)
+    out.yaw += this.follow.yaw * (1 - this.sleep)
+    out.pitch += this.follow.pitch * (1 - this.sleep)
+
+    // Peeking from behind a screen edge: lean toward the middle of the screen.
+    const peekTarget = s.body === 'peekLeft' ? -1 : s.body === 'peekRight' ? 1 : 0
+    this.peek += (peekTarget - this.peek) * ease(5)
+    out.spineRoll += this.peek * 9         // + roll leans toward her left (screen right)
+    out.roll += this.peek * 10
+    out.yaw += -this.peek * 6
+
+    // One-off gestures.
+    let w: number, a: number
+    if ((w = g.weight(t, 'tilt', 0.15, 0.4))) { out.roll += 10 * w; out.pitch += -3 * w }        // "hm?"
+    if ((a = g.age(t, 'nod')) >= 0) out.pitch += 8 * Math.max(0, Math.sin(a * Math.PI * 2 / 0.45)) * g.weight(t, 'nod', 0.05, 0.3)   // two little nods
+    if ((w = g.weight(t, 'laugh'))) { out.pitch += w * (-4 + 3 * Math.sin(t * 17)); out.spinePitch += 3 * w }
+    if ((w = g.weight(t, 'bounce'))) { out.roll += 5 * w * Math.sin(t * 9); out.pitch += -4 * w }
+    if ((w = g.weight(t, 'dizzy', 0.1, 0.8))) {
+      out.yaw += 12 * w * Math.sin(t * 5); out.roll += 10 * w * Math.cos(t * 5)
+      out.spineRoll += 5 * w * Math.sin(t * 2.5)
+    }
+    if ((w = g.weight(t, 'goodbye'))) { out.roll += 6 * w; out.pitch += 3 * w }
+    if ((w = g.weight(t, 'yawn', 0.6, 0.8))) { out.pitch += -14 * w; out.spinePitch += -4 * w }
+    if ((w = g.weight(t, 'dance', 0.4, 0.6))) {
+      const beat = t * Math.PI * 2 * 1.1
+      out.roll += 9 * w * Math.sin(beat); out.yaw += 6 * w * Math.sin(beat / 2)
+      out.spineRoll += 8 * w * Math.sin(beat); out.spineYaw += 10 * w * Math.sin(beat / 2)
+    }
+    if ((w = g.weight(t, 'trip', 0.08, 0.5))) { out.pitch += 12 * w; out.spinePitch += 14 * w }
+    if ((w = g.weight(t, 'wake', 0.05, 0.6))) { out.pitch += -7 * w }
+    return out
   }
 }

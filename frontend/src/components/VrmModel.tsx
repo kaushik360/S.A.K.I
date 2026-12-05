@@ -6,6 +6,7 @@ import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm'
 import { CONFIG } from '../config'
 import { AvatarMotion, rigFromBones } from './avatarMotion'
 import { VrmPoser } from './avatarPoses'
+import { GestureClock } from './avatarGestures'
 import type { AvatarSignals } from '../types/avatar'
 
 /**
@@ -53,8 +54,17 @@ class VrmFace {
   private mouthTarget: MouthShape = 'aa'
   private nextShape = 0
   private lastState: AvatarSignals['sakiState'] = 'idle'
+  private gestures = new GestureClock()
+  private mood = { happy: 0, relaxed: 0, surprised: 0, oh: 0 }
+  private sleep = 0
 
   constructor(private vrm: VRM) {}
+
+  /** Set an expression only if the model has it. */
+  private set(name: string, value: number) {
+    const em = this.vrm.expressionManager
+    if (em?.getExpression(name)) em.setValue(name, value)
+  }
 
   update(t: number, dt: number, s: AvatarSignals) {
     const em = this.vrm.expressionManager
@@ -75,10 +85,16 @@ class VrmFace {
       blink = p < 0.5 ? p * 2 : Math.max(0, 2 - p * 2)
       if (p >= 1) this.blinkStart = -1
     }
-    em.setValue('blink', blink)
+    // Dozing: eyes close (slowly); yawning: eyes squeeze shut halfway through.
+    this.sleep += ((s.sleep ?? 0) - this.sleep) * ease(s.sleep ? 0.8 : 6)
+    const g = this.gestures
+    g.update(t, s.gesture)
+    const yawn = g.weight(t, 'yawn', 0.6, 0.8)
+    const laugh = g.weight(t, 'laugh', 0.15, 0.4)
+    em.setValue('blink', Math.max(blink, this.sleep * 0.95, yawn * 0.7, laugh * 0.5))
 
     // --- Lip-sync: how open from the loudness, which shape changes every ~0.1 s.
-    const level = s.speaking ? s.getSpeechLevel() : 0
+    const level = s.speaking && this.sleep < 0.5 ? s.getSpeechLevel() : 0
     const open = Math.min(1, level * 1.8)
     this.mouthOpen += (open - this.mouthOpen) * ease(open > this.mouthOpen ? 25 : 12)
     if (t >= this.nextShape) {
@@ -89,18 +105,28 @@ class VrmFace {
       }
       this.nextShape = t + 0.08 + Math.random() * 0.08
     }
+    // Gesture mouths: wide open for a yawn, "o" when dizzy.
+    const dizzy = g.weight(t, 'dizzy', 0.15, 0.8)
+    this.mood.oh += (Math.max(yawn, dizzy * 0.35) - this.mood.oh) * ease(8)
     for (const shape of MOUTH_SHAPES) {
       const target = shape === this.mouthTarget ? this.mouthOpen : 0
       this.mouth[shape] += (target - this.mouth[shape]) * ease(18)
-      em.setValue(shape, this.mouth[shape])
+      const extra = shape === 'oh' ? this.mood.oh : shape === 'aa' ? laugh * 0.35 * (0.6 + 0.4 * Math.sin(t * 17)) : 0
+      em.setValue(shape, Math.min(1, this.mouth[shape] + extra))
     }
 
-    // Desktop app: surprised while picked up or falling (no-op if the model has no such expression).
-    const startled = s.body === 'held' || s.body === 'falling' ? 0.85 : 0
-    this.surprised += (startled - this.surprised) * ease(startled ? 10 : 4)
-    if (em.getExpression('surprised')) em.setValue('surprised', this.surprised)
+    // Desktop app: surprised while picked up or falling, tripping or woken up;
+    // happy while laughing, bouncing, dancing or waving goodbye; relaxed while dozing.
+    const startled = Math.max(s.body === 'held' || s.body === 'falling' ? 0.85 : 0,
+      g.weight(t, 'trip', 0.05, 0.4) * 0.9, g.weight(t, 'wake', 0.05, 0.5) * 0.7)
+    this.mood.surprised += (startled - this.mood.surprised) * ease(startled ? 10 : 4)
+    const happy = Math.max(laugh, g.weight(t, 'bounce'), g.weight(t, 'dance', 0.4, 0.6) * 0.8, g.weight(t, 'goodbye') * 0.7)
+    this.mood.happy += (happy * (1 - this.mood.surprised) - this.mood.happy) * ease(8)
+    this.mood.relaxed += (this.sleep * 0.6 - this.mood.relaxed) * ease(3)
+    this.set('surprised', this.mood.surprised)
+    this.set('happy', this.mood.happy)
+    this.set('relaxed', this.mood.relaxed)
   }
-  private surprised = 0
 
   /** Face animation switched off: neutral face. */
   rest() {
@@ -108,6 +134,7 @@ class VrmFace {
     if (!em) return
     em.setValue('blink', 0)
     for (const shape of MOUTH_SHAPES) em.setValue(shape, 0)
+    for (const name of ['surprised', 'happy', 'relaxed']) this.set(name, 0)
   }
 }
 
@@ -123,6 +150,7 @@ function VrmContent({ signals, onLoaded, faceAnimation = true, onVrmShown, fov: 
   const faceRef = useRef<VrmFace | null>(null)
   const poserRef = useRef<VrmPoser | null>(null)
   const lookTarget = useRef(new THREE.Object3D())
+  const ray = useRef(new THREE.Raycaster())
   const signalsRef = useRef(signals)
   signalsRef.current = signals
   const faceOnRef = useRef(faceAnimation)
@@ -211,9 +239,17 @@ function VrmContent({ signals, onLoaded, faceAnimation = true, onVrmShown, fov: 
     poserRef.current?.update(t, dt, s, s.greetings)
 
     // Eyes: look at you (the camera); while thinking, glance up and to the side.
+    // Desktop app: they follow your mouse (a point on a plane between her and you).
     const target = lookTarget.current
     target.position.copy(state.camera.position)
+    const cursor = s.sakiState === 'thinking' ? null : s.getCursor?.() ?? null
     if (s.sakiState === 'thinking') target.position.add(new THREE.Vector3(0.6, 0.45, 0))
+    else if (cursor) {
+      ray.current.setFromCamera(new THREE.Vector2(cursor.x, cursor.y), state.camera)
+      const r = ray.current.ray
+      const k = (state.camera.position.z * 0.5 - r.origin.z) / r.direction.z  // plane halfway to the camera
+      if (k > 0) target.position.copy(r.origin).addScaledVector(r.direction, k)
+    }
     target.updateMatrixWorld()
 
     if (faceOnRef.current) faceRef.current?.update(t, dt, s)

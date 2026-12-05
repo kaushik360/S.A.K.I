@@ -40,7 +40,11 @@ class Config:
     # Language: "en" (default) or "hinglish" (Hindi + English mixed, written in
     # Roman letters: "Kaise ho? Aaj ka plan kya hai?"). Set SAKI_LANGUAGE in .env.
     SAKI_LANGUAGE = os.getenv("SAKI_LANGUAGE", "en").strip().lower()
-    HINGLISH = SAKI_LANGUAGE == "hinglish"
+    HINGLISH = SAKI_LANGUAGE == "hinglish"          # your speech input (STT)
+    # The language of her replies (and so her voice). Defaults to SAKI_LANGUAGE;
+    # SAKI_REPLY_LANGUAGE=en keeps Hinglish speech input but makes her answer in English.
+    SAKI_REPLY_LANGUAGE = os.getenv("SAKI_REPLY_LANGUAGE", SAKI_LANGUAGE).strip().lower()
+    HINGLISH_REPLIES = SAKI_REPLY_LANGUAGE == "hinglish"
 
     # Speech-to-Text Configuration (Groq Whisper API)
     STT_MODEL = "whisper-large-v3-turbo"
@@ -95,7 +99,13 @@ class Config:
         information provided in the "Relevant Information About User" section if present.
     """).strip()
 
-    if HINGLISH:
+    if HINGLISH and not HINGLISH_REPLIES:
+        SYSTEM_PROMPT += "\n\n" + textwrap.dedent("""
+            LANGUAGE: The user often talks in Hinglish (Hindi mixed with English, in
+            Roman letters). Understand it, but always reply in English.
+        """).strip()
+
+    if HINGLISH_REPLIES:
         SYSTEM_PROMPT += "\n\n" + textwrap.dedent("""
             LANGUAGE: Talk to the user in Hinglish: natural Hindi mixed with English,
             the way friends chat in India. Always write it in Roman (English) letters,

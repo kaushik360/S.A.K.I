@@ -19,12 +19,18 @@ let windows = null
 try { windows = require('./windows') } catch (e) { console.log('[saki] window tracking off:', e.message) }
 
 const FRONTEND = 'http://localhost:5173'
-const WIDTH = 320
-const AVATAR_HEIGHT = 640
+// Her window at 100% size. The size setting (menu "Size") scales the avatar part;
+// the bubble space stays the same so her speech stays readable.
+const BASE_WIDTH = 320
+const BASE_AVATAR_HEIGHT = 640
 // Room above her head for the speech bubble and chat box (keep in sync with
 // BUBBLE_SPACE in frontend/src/DesktopApp.tsx). Clicks pass through it.
 const BUBBLE_SPACE = 170
-const HEIGHT = AVATAR_HEIGHT + BUBBLE_SPACE
+const SIZES = [0.5, 0.75, 1, 1.25]
+// Set by applyScale(): her window size and every body measurement in pixels.
+let scale = 1
+let WIDTH = BASE_WIDTH
+let HEIGHT = BASE_AVATAR_HEIGHT + BUBBLE_SPACE
 // Push-to-talk: press to start a voice message, press again to send it.
 // (Electron's global shortcuts only see key presses, not releases, so no hold-to-talk.)
 const TALK_KEY = process.env.SAKI_TALK_KEY || 'Control+Alt+Space'
@@ -116,7 +122,7 @@ function createWindow() {
 }
 
 // ---- Settings (saved in Electron's userData folder, not in the repo).
-let settings = { comments: false, walk: true }   // walk: idle strolls on her own
+let settings = { comments: false, walk: true, size: 1 }   // walk: idle strolls on her own; size: 0.5-1.25
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json')
 function loadSettings() {
   try { settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) } } catch { /* first run */ }
@@ -152,12 +158,18 @@ function buildMenu() {
     { label: 'Show / hide SAKI', click: toggleVisible },
     { label: 'Back to the corner', click: () => {
       if (!win) return
-      stopWalk(); stopDrag(); stopFall(); stopSit()
+      stopWalk(); stopDrag(); stopFall(); stopSit(); stopPeek(); stopFloorSit()
       sitOn = null
       moveTo(startPosition().x, startPosition().y)
       setBody('standing')
     } },
+    { label: 'Size', submenu: SIZES.map(s => ({
+      label: `${Math.round(s * 100)}%${s > maxScale() + 0.001 ? ' (too tall for this screen)' : ''}`,
+      type: 'radio', checked: Math.abs(settings.size - s) < 0.001, enabled: s <= maxScale() + 0.001,
+      click: () => resize(s),
+    })) },
     { label: 'Take a walk', click: startWalk },
+    { label: 'Dance', click: () => { if (bodyState === 'standing' || bodyState === 'sitting') gesture('dance') } },
     { label: 'Walk around on her own', type: 'checkbox', checked: settings.walk,
       click: (item) => {
         settings.walk = item.checked
@@ -175,7 +187,7 @@ function buildMenu() {
       } },
     { type: 'separator' },
     { label: 'Reload', click: () => win?.webContents.reload() },
-    { label: 'Quit', click: () => app.quit() },
+    { label: 'Quit', click: () => sayGoodbye(() => app.quit()) },
   ])
 }
 
@@ -189,7 +201,7 @@ const AIR_DRAG = 0.6          // share of horizontal speed lost per second in th
 const WALL_BOUNCE = 0.35      // speed kept when she hits a screen edge
 const HARD_LANDING = 700      // px/s: faster than this = a visible "oof" landing
 // Her body is narrower than the window: let the empty sides go past the screen edge.
-const SIDE_MARGIN = Math.round(WIDTH * 0.3)
+let SIDE_MARGIN = Math.round(BASE_WIDTH * 0.3)
 
 let fallTimer = null
 let bodyState = 'standing'
@@ -199,11 +211,11 @@ let landingTimer = null
 // Sitting on windows (Phase 3).
 // How far below the edge she sits on her feet hang (= hips-to-feet height in the
 // sitting pose, minus a little because she sits on her bottom, not her hip joint).
-const SIT_FEET_BELOW = 160   // tuned by eye: the edge just under her seat
+let SIT_FEET_BELOW = 160     // tuned by eye at 100%: the edge just under her seat
 const PERCH_MARGIN = 30       // px: her middle must be this far inside the window's sides
-const PERCH_MIN_Y = 340       // px below the top of the screen: higher edges would cut her head off
+let PERCH_MIN_Y = 340         // px below the top of the screen: higher edges would cut her head off
                               // (sitting, her head is ~330 px above the edge)
-const CATCH_BELOW = 30        // px: let go just below an edge and she still sits on it
+let CATCH_BELOW = 30          // px: let go just below an edge and she still sits on it
 
 let perches = []              // app windows, front to back (refreshed every 250 ms)
 let sitTimer = null
@@ -304,9 +316,65 @@ function refreshWindows() {
 
 function toggleVisible() {
   if (!win) return
-  userHidden = win.isVisible()
-  if (userHidden) win.hide()
-  else { autoHidden = false; win.showInactive() }
+  if (win.isVisible()) {
+    userHidden = true
+    sayGoodbye(() => { if (userHidden) win?.hide() })
+  } else { userHidden = false; autoHidden = false; win.showInactive() }
+}
+
+/** A one-off move on the page (avatarGestures.ts): 'dizzy', 'goodbye', 'trip', 'dance'... */
+function gesture(name) {
+  win?.webContents.send('saki:gesture', name)
+}
+
+/** Wave goodbye, then hide or quit. */
+let goodbyeBusy = false
+function sayGoodbye(then) {
+  if (!win || !win.isVisible() || goodbyeBusy) return then()
+  goodbyeBusy = true
+  gesture('goodbye')
+  setTimeout(() => { goodbyeBusy = false; then() }, 1700)
+}
+
+/** Biggest size whose avatar still fits on the primary display's work area. */
+function maxScale() {
+  const area = screen.getPrimaryDisplay().workArea
+  return Math.max(SIZES[0], (area.height - 20) / BASE_AVATAR_HEIGHT)
+}
+
+/** Set her size (share of 100%): window size and the body measurements that go with it. */
+function applyScale(s) {
+  scale = Math.min(Math.max(s, SIZES[0]), Math.max(SIZES[0], maxScale()))
+  WIDTH = Math.round(BASE_WIDTH * scale)
+  HEIGHT = Math.round(BASE_AVATAR_HEIGHT * scale) + BUBBLE_SPACE
+  SIDE_MARGIN = Math.round(WIDTH * 0.3)
+  SIT_FEET_BELOW = Math.round(160 * scale)
+  PERCH_MIN_Y = Math.round(340 * scale)
+  CATCH_BELOW = Math.round(30 * scale)
+  WALK_SPEED = 140 * scale   // smaller legs, shorter strides: keep her feet from sliding
+}
+
+/** Menu "Size": resize her, keeping her feet (or her seat on a window) where they are. */
+function resize(s) {
+  settings.size = s
+  saveSettings()
+  tray?.setContextMenu(buildMenu())
+  if (!win) return applyScale(s)
+  stopWalk()
+  if (peekTimer) { stopPeek(); setBody('standing') }
+  const old = win.getBounds()
+  const centerX = old.x + old.width / 2
+  const bottom = old.y + old.height
+  const oldSeat = SIT_FEET_BELOW
+  applyScale(s)
+  const x = centerX - WIDTH / 2
+  if (sitOn && windows) {
+    const r = windows.rectOf(sitOn.hwnd, ownHwnd())
+    if (r) return sitOnWindow({ hwnd: sitOn.hwnd, x: r.x, y: r.y }, x)
+  }
+  // Standing: feet stay on the floor. In the air: same feet height (she keeps falling).
+  const y = bottom - HEIGHT + (sitOn ? SIT_FEET_BELOW - oldSeat : 0)
+  moveTo(x, bodyState === 'standing' || bodyState === 'landing' ? floorOf(areaFor(x, y)) : y)
 }
 
 /**
@@ -322,7 +390,14 @@ function setBody(state) {
   if (state === bodyState) return
   bodyState = state
   win?.webContents.send('saki:body', state)
+  // Shaken while held: dizzy once she's back on her feet (or sitting).
+  if (dizzyPending && (state === 'standing' || state === 'sitting')) {
+    dizzyPending = false
+    gesture('dizzy')
+    nextWalkAt = Math.max(nextWalkAt, Date.now() + 8000)
+  }
 }
+let dizzyPending = false
 
 /** Screen area she lives in: the display she is on, without the taskbar. */
 function areaFor(x, y) {
@@ -332,8 +407,9 @@ const floorOf = (area) => area.y + area.height - HEIGHT
 
 // ---- Idle life (Phase 5): every so often she strolls a few steps along the
 // floor (or the window she sits on stays put). Only while she's just standing.
-const WALK_SPEED = 140         // px/s; matches her stride and cadence (avatarPoses.ts) so her feet don't slide
+let WALK_SPEED = 140           // px/s at 100% size; matches her stride and cadence (avatarPoses.ts) so her feet don't slide
 let walkTimer = null
+const TRIP_CHANCE = 0.12
 let nextWalkAt = Date.now() + 20000 + Math.random() * 20000
 
 /** Edges she may walk between: all displays side by side (the taskbar row of the one she is on). */
@@ -363,9 +439,15 @@ function startWalk() {
   const stopX = x + dir * distance
   setBody(dir < 0 ? 'walkLeft' : 'walkRight')
   let last = Date.now()
+  // Now and then she trips halfway and stops for a moment.
+  const walkMs = distance / WALK_SPEED * 1000
+  let tripAt = Math.random() < TRIP_CHANCE && walkMs > 2500 ? last + 900 + Math.random() * (walkMs - 1800) : Infinity
+  let pausedUntil = 0
   walkTimer = setInterval(() => {
     if (!win || (bodyState !== 'walkLeft' && bodyState !== 'walkRight')) return stopWalk()
     const now = Date.now()
+    if (now >= tripAt) { tripAt = Infinity; pausedUntil = now + 1300; gesture('trip') }
+    if (now < pausedUntil) { last = now; return }
     x += dir * WALK_SPEED * Math.min(0.05, (now - last) / 1000)
     last = now
     const done = dir < 0 ? x <= stopX : x >= stopX
@@ -379,9 +461,87 @@ function startWalk() {
 setInterval(() => {
   if (Date.now() >= nextWalkAt) {
     nextWalkAt = Date.now() + 25000 + Math.random() * 45000
-    if (settings.walk) startWalk()
+    if (!settings.walk || asleep) return
+    if (Math.random() < 0.25) startFloorSit()
+    else startWalk()
   }
 }, 1000)
+
+// ---- Sitting on the taskbar for a while (idle life): seat on the floor line, legs over the taskbar.
+let floorSitTimer = null
+function startFloorSit() {
+  if (!win || walkTimer || bodyState !== 'standing' || interactive || !win.isVisible()) return
+  const [x, y] = win.getPosition()
+  const area = areaFor(x, y)
+  moveTo(x, area.y + area.height - HEIGHT + SIT_FEET_BELOW)
+  setBody('sitting')
+  floorSitTimer = setTimeout(() => {
+    floorSitTimer = null
+    if (bodyState !== 'sitting' || sitOn) return
+    moveTo(x, floorOf(areaFor(x, y)))
+    setBody('standing')
+  }, 30000 + Math.random() * 30000)
+}
+function stopFloorSit() {
+  if (floorSitTimer) clearTimeout(floorSitTimer)
+  floorSitTimer = null
+}
+
+// ---- Peeking from behind a screen edge: thrown against the outer edge of the
+// screens, she lands half hidden behind it; she hides when your mouse comes
+// close and peeks out again when it goes away. Picking her up ends it.
+let peekTimer = null
+function startPeek(side) {
+  if (!win) return
+  stopPeek()
+  const all = screen.getAllDisplays().map(d => d.workArea)
+  const edge = side === 'left' ? Math.min(...all.map(a => a.x)) : Math.max(...all.map(a => a.x + a.width))
+  // Window x for "peeking out" and "hidden" (her body is ~40% of the window's width).
+  const outX = side === 'left' ? edge - WIDTH * 0.42 : edge - WIDTH * 0.58
+  const hideX = side === 'left' ? edge - WIDTH * 0.62 : edge - WIDTH * 0.38
+  let [x, y] = win.getPosition()
+  setBody(side === 'left' ? 'peekLeft' : 'peekRight')
+  const endAt = Date.now() + 60000 + Math.random() * 60000
+  let last = Date.now()
+  peekTimer = setInterval(() => {
+    if (!win || (bodyState !== 'peekLeft' && bodyState !== 'peekRight')) return stopPeek()
+    const now = Date.now()
+    const dt = Math.min(0.05, (now - last) / 1000)
+    last = now
+    if (now > endAt && !interactive) {          // bored: comes out and walks off
+      stopPeek()
+      moveTo(side === 'left' ? edge - SIDE_MARGIN : edge - WIDTH + SIDE_MARGIN, y)
+      setBody('standing')
+      return startWalk()
+    }
+    const p = screen.getCursorScreenPoint()
+    const near = Math.hypot(p.x - edge, p.y - (y + HEIGHT * 0.45)) < 260 * scale + 120
+    const target = near && !interactive ? hideX : outX
+    x += (target - x) * (1 - Math.exp(-dt * (near ? 9 : 2.5)))
+    y = floorOf(areaFor(edge + (side === 'left' ? 10 : -10), y))
+    moveTo(x, y)
+  }, 16)
+}
+function stopPeek() {
+  if (peekTimer) clearInterval(peekTimer)
+  peekTimer = null
+}
+
+// ---- Your mouse, for her eyes and head (and for waking her up). Window-relative px.
+let lastCursor = ''
+setInterval(() => {
+  if (!win || !win.isVisible()) return
+  const p = screen.getCursorScreenPoint()
+  const b = win.getBounds()
+  const key = `${p.x - b.x},${p.y - b.y}`
+  if (key === lastCursor) return
+  lastCursor = key
+  win.webContents.send('saki:cursor', { x: p.x - b.x, y: p.y - b.y })
+}, 50)
+
+// The page says she dozed off: no walks or comments until she wakes.
+let asleep = false
+ipcMain.on('saki:asleep', (_e, on) => { asleep = !!on })
 
 function stopDrag() {
   if (dragTimer) clearInterval(dragTimer)
@@ -406,6 +566,7 @@ function startFall(vx, vy, ignoreHwnd = 0) {
   // Her "seat" line (where she'd sit) sits SIT_FEET_BELOW above the window bottom.
   // The first frame also catches an edge just below where you let go of her.
   let prevSeat = y + HEIGHT - SIT_FEET_BELOW - CATCH_BELOW
+  let hitWall = null            // thrown against the outer edge of the screens: she'll peek from it
   setBody('falling')
   fallTimer = setInterval(() => {
     if (!win) return stopFall()
@@ -421,8 +582,8 @@ function startFall(vx, vy, ignoreHwnd = 0) {
     // Side walls = the outer edges of all displays together, so she can fall across monitors.
     const area = areaFor(x, y)
     const { left, right } = walkLimits(x, y)
-    if (x < left) { x = left; vx = Math.abs(vx) * WALL_BOUNCE }
-    if (x > right) { x = right; vx = -Math.abs(vx) * WALL_BOUNCE }
+    if (x < left) { x = left; vx = Math.abs(vx) * WALL_BOUNCE; hitWall = 'left' }
+    if (x > right) { x = right; vx = -Math.abs(vx) * WALL_BOUNCE; hitWall = 'right' }
     const top = area.y - HEIGHT * 0.5          // thrown up: head may leave the screen a little
     if (y < top) { y = top; vy = 0 }
 
@@ -438,6 +599,12 @@ function startFall(vx, vy, ignoreHwnd = 0) {
     if (y >= floor) {
       moveTo(x, floor)
       stopFall()
+      const { left: l, right: r } = walkLimits(x, floor)
+      const atWall = x <= l + 2 ? 'left' : x >= r - 2 ? 'right' : null
+      if (hitWall && atWall === hitWall) {
+        setBody('standing')
+        return startPeek(hitWall)
+      }
       if (vy > HARD_LANDING) {
         setBody('landing')
         clearTimeout(landingTimer)
@@ -497,6 +664,8 @@ ipcMain.on('saki:drag', (_e, start) => {
   }
   // Picked up (also catches her in mid-air, or lifts her off a window).
   stopWalk()
+  stopPeek()
+  stopFloorSit()
   stopDrag()
   stopFall()
   stopSit()
@@ -507,12 +676,25 @@ ipcMain.on('saki:drag', (_e, start) => {
   const [wx, wy] = win.getPosition()
   const offset = { x: cursor.x - wx, y: cursor.y - wy }
   dragSamples = [{ t: Date.now(), x: cursor.x, y: cursor.y }]
+  // Shaking her: fast changes of direction while held (sideways or up/down).
+  let shake = { dir: 0, flips: [], prev: { ...cursor }, prevT: Date.now() }
   dragTimer = setInterval(() => {
     if (!win) return stopDrag()
     const p = screen.getCursorScreenPoint()
     const t = Date.now()
     dragSamples.push({ t, x: p.x, y: p.y })
     if (dragSamples.length > 30) dragSamples.shift()
+    const sdt = Math.max(0.008, (t - shake.prevT) / 1000)
+    const vx = (p.x - shake.prev.x) / sdt, vy = (p.y - shake.prev.y) / sdt
+    const v = Math.abs(vx) > Math.abs(vy) ? vx : vy
+    if (Math.abs(v) > 500) {
+      const dir = Math.sign(v)
+      if (shake.dir && dir !== shake.dir) shake.flips.push(t)
+      shake.dir = dir
+    }
+    shake.flips = shake.flips.filter(f => t - f < 1500)
+    if (shake.flips.length >= 4) dizzyPending = true
+    shake.prev = p; shake.prevT = t
     moveTo(p.x - offset.x, p.y - offset.y)
   }, 16)
 })
@@ -530,6 +712,7 @@ app.whenReady().then(async () => {
   })
 
   loadSettings()
+  applyScale(settings.size)
   tray = new Tray(trayIcon())
   tray.setToolTip('SAKI')
   tray.setContextMenu(buildMenu())

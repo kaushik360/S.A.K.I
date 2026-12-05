@@ -103,6 +103,11 @@ left for Phase 5.
 - Walking: every 25-70 s while she just stands, she strolls 120-480 px along the floor
   (`startWalk` in `desktop/main.js`, body `walkLeft`/`walkRight`; "Take a walk" in her
   menu; "Walk around on her own" turns the idle walks off, saved in settings.json). (An idle stretch, arms overhead, was tried and removed: it looked odd.)
+- Size (menu "Size": 50/75/100/125%, saved as `size` in settings.json): `applyScale` in
+  `main.js` scales her window (the bubble space above her stays 170 px) and every body
+  measurement with it (seat height, side margin, perch limit, walking speed); sizes too
+  tall for the screen are greyed out. The page derives the scale from its own height
+  (`useAvatarScale`) for the bubble-to-head gap.
 - Multi-monitor: one window that moves across displays; side walls are the outer edges
   of all displays together and the floor follows the display she is on. Not tested on a
   second monitor (only one is attached here).
@@ -116,6 +121,36 @@ left for Phase 5.
   as an `assistant_message` (spoken if voice is on). Titles never enter history, memory
   or saved chats. Skipped: private/incognito, password managers, banking and sign-in
   windows, SAKI herself and the Claude app.
+
+### Starting without a terminal
+The "SAKI" desktop shortcut (icon `desktop/saki.ico`) runs `wscript desktop\launch.vbs`,
+which runs `desktop/launch.ps1` hidden: it starts the backend and the Vite dev server
+(output in `data\logs\`) only if they aren't running yet, opens SAKI, waits until you Quit
+her, then stops the two it started. Errors show in a message box. To recreate the shortcut:
+target `wscript.exe "D:\SAKI\desktop\launch.vbs"`, start in `D:\SAKI`.
+
+### Animations (done)
+One-off gestures live in `frontend/src/components/avatarGestures.ts` (`GestureClock`,
+durations); the page sends them as `signals.gesture` (new id = play once) and every part
+plays its share: head/spine in `avatarMotion.ts` (`extras`), arms/legs/hips in
+`avatarPoses.ts`, expressions in `VrmModel.tsx` (`VrmFace`).
+- Follows your mouse with eyes and head: `main.js` sends the cursor (`saki:cursor`, window
+  px, every 50 ms when it moves); `DesktopApp.getCursor` turns it into canvas -1..1
+  coordinates, smoothed, only while the mouse moved in the last 6 s within 900 px.
+- Click = head tilt (and the chat box); sending a message = a nod; a reply with
+  haha/lol/😂 = laughing with a hand over her mouth; yay/awesome/🎉 = happy fists and little
+  hops; asking her to dance (dance/nacho) or menu "Dance" = a 6 s dance.
+- Idle weight shift while she just stands; sitting: feet swing faster while she talks,
+  sometimes chin in her hands.
+- Dozing: 3 min with nothing happening and the mouse away = yawn, then eyes close and head
+  droops ("Zzz…"); the mouse within 350 px or any activity wakes her ("Hm? Oh, hi!").
+  `saki:asleep` tells main.js: no idle walks while she sleeps; no window comments either.
+- Shaken while held (4+ fast direction changes in 1.5 s) = dizzy after landing.
+- Quit / hide = a goodbye wave first (1.7 s).
+- Thrown against the outer screen edge = she lands half behind it and peeks; she hides when
+  the mouse comes near, peeks out when it leaves, and walks out after 1-2 min (`startPeek`).
+- Idle life (when "Walk around on her own" is on): 25% of the time she sits on the
+  taskbar for 30-60 s instead of walking (`startFloorSit`); 12% of walks have a trip.
 
 ### Phase 5 (original notes)
 - Walk along the floor or a window top on her own.

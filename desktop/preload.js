@@ -24,9 +24,23 @@ contextBridge.exposeInMainWorld('sakiDesktop', {
     ipcRenderer.on('saki:focus', listener)
     return () => ipcRenderer.removeListener('saki:focus', listener)
   },
+  // A one-off move from main.js: 'dizzy', 'goodbye', 'trip', 'dance'.
+  onGesture: (cb) => {
+    const listener = (_e, name) => cb(name)
+    ipcRenderer.on('saki:gesture', listener)
+    return () => ipcRenderer.removeListener('saki:gesture', listener)
+  },
+  // Where the mouse is, relative to SAKI's window (px), whenever it moves.
+  onCursor: (cb) => {
+    const listener = (_e, p) => cb(p)
+    ipcRenderer.on('saki:cursor', listener)
+    return () => ipcRenderer.removeListener('saki:cursor', listener)
+  },
+  // She dozed off / woke up (main.js pauses walks while she sleeps).
+  setAsleep: (on) => ipcRenderer.send('saki:asleep', !!on),
   // The hotkey's name, for the hint under the chat box.
   talkKey: () => ipcRenderer.invoke('saki:talk-key'),
-  // Body state from the physics in main.js: 'standing' | 'held' | 'falling' | 'landing' | 'sitting'.
+  // Body state from the physics in main.js: 'standing' | 'held' | 'falling' | 'landing' | 'sitting' | 'walkLeft' | 'walkRight' | 'peekLeft' | 'peekRight'.
   // Returns a function that stops listening.
   onBody: (cb) => {
     const listener = (_e, state) => cb(state)
