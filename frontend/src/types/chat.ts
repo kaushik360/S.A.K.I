@@ -85,6 +85,7 @@ export interface EnvironmentInfo {
   checkin_max_per_day?: number
   google?: 'off' | 'no_client' | 'not_connected' | 'connected'   // Calendar + Gmail (google_services.py)
   briefing?: string
+  memory_search?: string     // how memories are found: by meaning / keywords (and why)
   voice_id_set: boolean
   voice_max_chars: number
   keys: Record<string, boolean>

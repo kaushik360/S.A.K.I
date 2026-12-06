@@ -30,6 +30,17 @@ class Config:
     # (tools, browser search) and its own allowance.
     FALLBACK_MODELS = [m.strip() for m in os.getenv("FALLBACK_MODELS", "openai/gpt-oss-120b").split(",") if m.strip()]
     
+    # Memory search (src/memory_search.py): "semantic" finds memories by meaning
+    # with a small local embedding model (CPU, free, downloaded once into
+    # data/models/); "keyword" = the old word matching. Falls back to keywords
+    # by itself while the model loads or if it can't.
+    MEMORY_SEARCH = "keyword" if os.getenv("MEMORY_SEARCH", "semantic").strip().lower() == "keyword" else "semantic"
+    MEMORY_EMBED_MODEL = (os.getenv("MEMORY_EMBED_MODEL", "").strip()
+                          or "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+    # How far above the typical memory a memory must score to count (higher = stricter).
+    MEMORY_MIN_GAP = float(os.getenv("MEMORY_MIN_GAP", "0.15"))
+    MEMORY_LIMIT = 5             # at most this many memories per message
+
     # Token budgets for reasoning model (gpt-oss-20b uses reasoning tokens)
     CHAT_MAX_TOKENS = 2000
     EXTRACTION_MAX_TOKENS = 1500

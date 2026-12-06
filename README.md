@@ -143,7 +143,7 @@ S.A.K.I/
 - [x] VRoid avatar with poses, gestures and expressions
 - [x] SAKI on the desktop: physics, sitting on windows, walking, animations, voice lines
 - [x] Proactive features: reminders and check-ins
-- [ ] Smarter memory search (meaning, not just keywords)
+- [x] Smarter memory search (meaning, not just keywords)
 - [ ] Smart home integration
 
 Details and design decisions: [`PROJECT_STATE.md`](PROJECT_STATE.md) · [`docs/INTEGRATION_FINAL_REPORT.md`](docs/INTEGRATION_FINAL_REPORT.md)

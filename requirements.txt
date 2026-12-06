@@ -22,6 +22,9 @@ comtypes==1.4.14
 google-auth==2.53.0
 google-auth-oauthlib==1.5.0
 
+# Memory search by meaning (src/memory_search.py): local embedding model on the CPU
+fastembed==0.9.1
+
 # API server (bridge to the React frontend)
 fastapi==0.136.1
 uvicorn==0.44.0

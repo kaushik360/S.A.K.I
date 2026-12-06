@@ -164,6 +164,7 @@ from web_lookup import WebLookupError
 import google_services
 from google_services import GoogleError
 import briefing
+from memory_search import semantic_search
 from last_conversation import LastConversation, ago as resumed_ago
 from reminders import ReminderError, ReminderStore
 from proactive import CheckinPlanner, checkin_prompt
@@ -587,6 +588,7 @@ def environment_info() -> dict:
         "chat_max_tokens": Config.CHAT_MAX_TOKENS,
         "extraction_max_tokens": Config.EXTRACTION_MAX_TOKENS,
         "max_history": Config.MAX_HISTORY,
+        "memory_search": semantic_search.status(),
         "stt_model": Config.STT_MODEL,
         "stt_language": ("Hinglish (auto-detect)" if Config.HINGLISH
                          else Config.STT_LANGUAGE or "auto-detect"),

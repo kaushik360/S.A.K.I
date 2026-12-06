@@ -434,6 +434,8 @@ function EnvironmentView() {
             ['Reply token budget', env.chat_max_tokens],
             ['Memory extraction budget', env.extraction_max_tokens],
             ['Messages kept in context', env.max_history],
+            ['Memory search', env.memory_search ?? '—',
+              env.memory_search?.startsWith('by meaning') ? 'c-ok' : undefined],
           ]} />
           <div className="muted">Voice</div>
           <InfoBox items={[

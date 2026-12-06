@@ -5,6 +5,8 @@ Main interface between conversation flow and memory storage
 
 from memory_store import MemoryStore
 from memory_extractor import MemoryExtractor
+from memory_search import semantic_search
+from config import Config
 from typing import List, Dict, Optional
 
 
@@ -19,7 +21,8 @@ class MemoryManager:
         self.store = MemoryStore()
         self.extractor = MemoryExtractor()
         self.message_count = 0  # Track messages for extraction throttling
-        
+        semantic_search.start()  # loads the meaning model in the background
+
         print(f"🧠 Memory Manager initialized with {len(self.store.memories)} existing memories")
     
     def extract_and_store(self, user_message: str, assistant_message: str, 
@@ -147,12 +150,18 @@ class MemoryManager:
             else:
                 return []
         
-        # Normal query - search for relevant memories
-        memories = self.store.search_memories(query, limit=limit)
-        
+        # Normal query: search by meaning (memory_search.py); keywords while
+        # the meaning model isn't ready or isn't available.
+        memories = semantic_search.search(query, self.store.get_all_memories(),
+                                          limit=max(limit, Config.MEMORY_LIMIT))
+        how = "by meaning"
+        if memories is None:
+            memories = self.store.search_memories(query, limit=limit)
+            how = "by keywords"
+
         if memories:
-            print(f"🔍 Retrieved {len(memories)} relevant memories")
-        
+            print(f"🔍 Retrieved {len(memories)} relevant memories ({how})")
+
         return memories
     
     def format_memories_for_context(self, memories: List[Dict]) -> str:
