@@ -24,8 +24,8 @@
 
 | | |
 |---|---|
-| 🧠 **Remembers you** | Learns facts from your conversations (goals, preferences, projects) and uses them in later chats, across days. |
-| 🗣️ **Talks and listens** | Hold the mic button and speak, or switch on **hands-free** (👂 in the message bar, or her desktop menu) and just talk: she hears when you start and answers when you pause. She answers out loud, streaming her voice so she starts talking within seconds. |
+| 🧠 **Remembers you** | Learns facts from your conversations (goals, preferences, projects) and uses them in later chats, across days. Close the tab or restart and she **picks up where you left off**: the chat is auto-saved after every reply and comes back when you reconnect (Clear Chat starts fresh). |
+| 🗣️ **Talks and listens** | Hold the mic button and speak, or switch on **hands-free** (👂 in the message bar, or her desktop menu) and just talk: she hears when you start and answers when you pause, and you can interrupt her by talking over her. She answers out loud, streaming her voice so she starts talking within seconds. |
 | 🧍 **Feels alive** | A rigged 3D avatar that breathes, looks around, leans in while you talk, tilts her head while thinking and nods as she speaks. She picks her own face for every reply (happy, sad, surprised, calm, a playful pout) and shows it while she says it. |
 | 👁️ **Can see you** | Turn on your camera and ask "what am I holding?" or press 👁 Look. Or switch on **Live mode** and she keeps watching: the browser spots changes itself and she glances only when something changes, within Groq's free limits. Pictures are never stored. |
 | 🖱️ **Controls your PC** | "Spotify khol do", "close this tab", "volume 30", "next song", "battery kitna hai?": she opens and closes apps, browser tabs, searches, controls volume and music, and can lock, sleep, restart or shut down. Closing apps and power actions always ask you Yes/No first. |

@@ -110,6 +110,10 @@ MESSAGE FORMAT
         {"type": "conversations", "items": [{"filename", "title", "timestamp", "message_count"}]}
         {"type": "conversation_saved", "filename": "..."}
         {"type": "conversation_loaded", "filename": "...", "messages": [{"role", "content"}]}
+        {"type": "conversation_resumed", "messages": [{"role", "content"}], "saved_at": "...",
+         "ago": "2 hours ago"}                  right after connecting: the last conversation
+                                                (auto-saved after every reply, last_conversation.py)
+                                                continues; "clear" forgets it
         {"type": "logs", "items": [{"time", "level", "source", "message"}, ...]}
         {"type": "environment", "ai_model": "...", "keys": {"GROQ_API_KEY": true}, ...}
                                                 (API keys are only reported as set / not set)
@@ -157,6 +161,7 @@ from devices import DeviceRegistry
 import reminders
 import web_lookup
 from web_lookup import WebLookupError
+from last_conversation import LastConversation, ago as resumed_ago
 from reminders import ReminderError, ReminderStore
 from proactive import CheckinPlanner, checkin_prompt
 
@@ -313,6 +318,8 @@ async def lifespan(app: FastAPI):
     app.state.reminder_tools = reminders.tool_specs()
     # Web lookup (web_lookup.py): Groq browser search, same key.
     app.state.lookup_tools = web_lookup.tool_specs() if Config.WEB_LOOKUP else None
+    # Pick up where you left off (last_conversation.py): auto-saved chat.
+    app.state.last_convo = LastConversation()
     app.state.clients = {}
     app.state.last_activity = time.monotonic()   # last user message or proactive line
     app.state.checkin_busy = False
@@ -502,7 +509,10 @@ async def chat_socket(ws: WebSocket):
             # reminder_followup = next turn gets the reminder tools ("snooze it")
             "busy": False, "client": "dashboard", "reminder_followup": False,
             # lookup_followup = she looked something up last turn ("and tomorrow?")
-            "lookup_followup": False}
+            "lookup_followup": False,
+            # resumed_untouched = the chat was picked up from last time and
+            # nothing was said since (don't extract its memories again on close)
+            "resumed_untouched": False}
     session_id = uuid.uuid4().hex[:8]
     app.state.clients[session_id] = {"ws": ws, "conn": conn, "session": session,
                                      "remote": remote, "since": time.monotonic()}
@@ -515,6 +525,7 @@ async def chat_socket(ws: WebSocket):
                    voice_available=app.state.tts is not None,
                    stt_available=app.state.stt is not None,
                    vision_available=app.state.vision is not None)
+        await resume_conversation(ws, session, conn)
         while True:
             message = await ws.receive()
             if message["type"] == "websocket.disconnect":
@@ -548,7 +559,7 @@ async def chat_socket(ws: WebSocket):
         # Same idea as main.py's exit handler: don't lose facts from the
         # last exchange when the tab is closed. Run as a tracked background
         # job so that server shutdown waits for it instead of cancelling it.
-        if session.history:
+        if session.history and not conn["resumed_untouched"]:
             async def final_extraction():
                 try:
                     async with app.state.memory_lock:
@@ -617,7 +628,9 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
 
     elif msg_type == "clear":
         conn["speaking_id"] = None
+        conn["resumed_untouched"] = False
         session.clear()
+        await asyncio.to_thread(remember_conversation, session)   # New chat: forget the saved one
         await send(ws, "cleared")
 
     elif msg_type == "set_voice":
@@ -697,6 +710,8 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
             await send(ws, "error", message="Couldn't load that conversation")
             return
         conn["speaking_id"] = None
+        conn["resumed_untouched"] = False
+        await asyncio.to_thread(remember_conversation, session)   # reconnecting continues this one
         messages = [{"role": m["role"], "content": m["content"]}
                     for m in session.history if m.get("role") in ("user", "assistant")]
         await send(ws, "conversation_loaded", filename=filename, messages=messages)
@@ -836,6 +851,29 @@ async def look_if_wanted(ws: WebSocket, text: str, frame) -> str | None:
     return notes
 
 
+def remember_conversation(session: SakiSession) -> None:
+    """Auto-save this conversation, so a reconnect picks it up (empty = forget it)."""
+    if not Config.RESUME_CONVERSATION:
+        return
+    try:
+        app.state.last_convo.save(session.history)
+    except OSError as e:
+        log_event("warning", "conversations", f"Couldn't auto-save the conversation: {e}")
+
+
+async def resume_conversation(ws: WebSocket, session: SakiSession, conn: dict) -> None:
+    """New connection: continue the last conversation (if recent), and show it."""
+    if not Config.RESUME_CONVERSATION or session.history:
+        return
+    history, saved_at = await asyncio.to_thread(app.state.last_convo.load)
+    if not history:
+        return
+    session.history = history
+    conn["resumed_untouched"] = True
+    await send(ws, "conversation_resumed", messages=history,
+               saved_at=saved_at.isoformat(timespec="seconds"), ago=resumed_ago(saved_at))
+
+
 async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: str, frame=None):
     """
     One chat turn: (look through the camera if wanted), ask SAKI, send the
@@ -898,6 +936,8 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
                 memories_used=len(result.memories_used),
                 mood=result.mood,
             )
+            conn["resumed_untouched"] = False
+            await asyncio.to_thread(remember_conversation, session)
             if conn["voice"] and app.state.tts is not None:
                 start_speech(ws, conn, reply_id, result.reply)
             # Decided now (not when the job runs): after a camera turn, her

@@ -38,6 +38,8 @@ export type ServerMessage =
   // Arrives a moment after the reply, only when new memories were saved
   | { type: 'memory_update'; stored: number }
   | { type: 'cleared' }
+  // Right after connecting: the last conversation continues (src/last_conversation.py)
+  | { type: 'conversation_resumed'; messages: { role: 'user' | 'assistant'; content: string }[]; saved_at: string; ago: string }
   | { type: 'pong' }
   | { type: 'error'; message: string }
   | ({ type: 'memory_stats' } & MemoryStats)
@@ -181,6 +183,7 @@ export interface ChatMessage {
   text: string
   ok?: boolean                    // action: did it work?
   sources?: WebSource[]           // action: web lookup sources
+  resumed?: boolean               // picked up from last time (not new: no bubble, no wave)
   actionId?: string               // confirm: which action
   status?: 'pending' | 'sending' | 'done' | 'declined' | 'expired'   // confirm
   result?: string                 // confirm: what happened after Yes/No

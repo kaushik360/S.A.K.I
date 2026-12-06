@@ -13,7 +13,7 @@ import { InputBar } from './components/ui/InputBar'
 import { PairingScreen } from './components/ui/PairingScreen'
 import { useSakiSocket } from './hooks/useSakiSocket'
 import { useVoiceRecorder } from './hooks/useVoiceRecorder'
-import { readHandsFree, useHandsFree, writeHandsFree } from './hooks/useHandsFree'
+import { BARGE_IN_KEY, readHandsFree, useHandsFree, writeHandsFree } from './hooks/useHandsFree'
 import { useCamera } from './hooks/useCamera'
 import { useLiveVision } from './hooks/useLiveVision'
 import { useMediaQuery } from './hooks/useMediaQuery'
@@ -49,10 +49,14 @@ function App() {
   // stop speaking. Paused while she thinks or talks (so she doesn't hear
   // herself) and while a 🎤 button is held.
   const [handsFreeOn, setHandsFreeOn] = useState(() => readHandsFree(HANDS_FREE_KEY))
+  const [bargeIn, setBargeInState] = useState(() => readHandsFree(BARGE_IN_KEY, true))
   const handsFreeAvailable = saki.sttAvailable && recorder.supported
   const handsFree = useHandsFree({
     enabled: handsFreeOn && handsFreeAvailable,
     canListen: saki.status === 'online' && saki.sakiState === 'idle' && !saki.speaking && !recorder.recording,
+    // Talk over her while she speaks: she stops and listens.
+    interruptible: bargeIn && saki.speaking && !recorder.recording,
+    onInterrupt: saki.stopSpeaking,
     onUtterance: (audio) => {
       // Same as a 🎤 recording: with the camera on, the current frame goes along.
       const image = camera.state === 'on' && saki.visionAvailable ? camera.capture() : null
@@ -60,6 +64,7 @@ function App() {
     },
   })
   const setHandsFree = (on: boolean) => { setHandsFreeOn(on); writeHandsFree(HANDS_FREE_KEY, on) }
+  const setBargeIn = (on: boolean) => { setBargeInState(on); writeHandsFree(BARGE_IN_KEY, on) }
 
   // Live mode: while on, SAKI keeps watching (frames sent only when the picture changes).
   useLiveVision(camera, saki.liveEnabled, saki.sendLiveFrame)
@@ -133,14 +138,14 @@ function App() {
 
   // Each time you greet her (hi / hello / namaste...), this goes up and she waves.
   const greetings = useMemo(
-    () => saki.messages.filter(m => m.role === 'user' && isGreeting(m.text)).length,
+    () => saki.messages.filter(m => m.role === 'user' && !m.resumed && isGreeting(m.text)).length,
     [saki.messages])
 
   const appState: AppState = {
     saki, recorder, camera, modelLoaded,
     handsFree: {
       enabled: handsFreeOn, setEnabled: setHandsFree, available: handsFreeAvailable,
-      state: handsFree.state, error: handsFree.error,
+      state: handsFree.state, error: handsFree.error, bargeIn, setBargeIn,
     },
     theme, setTheme, showGrid, setShowGrid, orbit, setOrbit, showDebug, setShowDebug,
     moodLight, setMoodLight, faceAnimation, setFaceAnimation,

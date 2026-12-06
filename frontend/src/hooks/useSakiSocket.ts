@@ -324,6 +324,14 @@ export function useSakiSocket(client: 'dashboard' | 'desktop' = 'dashboard') {
             setEnvironment(info)
             break
           }
+          case 'conversation_resumed':
+            // Pick up where you left off: the server continues the last chat.
+            setMessages([
+              ...msg.messages.map(m => ({ id: nextId.current++, role: m.role, text: m.content, resumed: true })),
+              { id: nextId.current++, role: 'notice' as const, resumed: true,
+                text: `↩️ Picked up where you left off (${msg.ago}). Clear Chat starts fresh.` },
+            ])
+            break
           case 'cleared':
             setMessages([])
             break

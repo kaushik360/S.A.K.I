@@ -21,6 +21,8 @@ export interface HandsFree {
   state: HandsFreeState
   error: string | null
   available: boolean             // voice input works on the server and in this browser
+  bargeIn: boolean               // talking over SAKI interrupts her
+  setBargeIn: (on: boolean) => void
 }
 
 export interface AppState {

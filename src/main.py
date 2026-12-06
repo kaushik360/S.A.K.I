@@ -9,6 +9,7 @@ from conversation_manager import ConversationManager
 from memory_manager import MemoryManager
 import reminders
 import web_lookup
+from last_conversation import LastConversation, ago
 import sys
 import signal
 import atexit
@@ -56,9 +57,19 @@ def main():
         'conversation_history': [],
         'reminder_followup': False,   # next message gets the reminder tools
         'lookup_followup': False,     # next message gets the web lookup tool
+        'resumed_untouched': False,   # picked up from last time, nothing said since
         'said_on_own': [],            # (time, text) of reminders she said, as context
     }
     reminder_store = reminders.ReminderStore()
+    # Pick up where you left off (last_conversation.py): auto-saved after every reply.
+    last_convo = LastConversation()
+
+    def remember_conversation():
+        if Config.RESUME_CONVERSATION:
+            try:
+                last_convo.save(state['conversation_history'])
+            except OSError as e:
+                print(f"⚠️  Couldn't auto-save the conversation: {e}")
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -131,6 +142,9 @@ def main():
             if state['conversation_history'] and state['conversation_history'][0]['role'] != 'user':
                 state['conversation_history'] = state['conversation_history'][1:]
 
+        state['resumed_untouched'] = False
+        remember_conversation()
+
     def process_command(cmd, voice_handler_ref):
         """
         Execute a single command string.
@@ -145,7 +159,8 @@ def main():
         if c in ['exit', 'quit', 'bye']:
             if voice_handler_ref:
                 voice_handler_ref.wait_until_done(timeout=10)
-            if not cleaned_up and state['conversation_history'] and len(state['conversation_history']) >= 2:
+            if (not cleaned_up and not state['resumed_untouched'] and state['conversation_history']
+                    and len(state['conversation_history']) >= 2):
                 print("\n💭 Extracting final memories...")
                 lu = state['conversation_history'][-2]['content']
                 la = state['conversation_history'][-1]['content']
@@ -166,6 +181,8 @@ def main():
         # --- clear ---
         if c == 'clear':
             state['conversation_history'] = []
+            state['resumed_untouched'] = False
+            remember_conversation()     # forget the auto-saved one too
             print("\n🔄 Conversation cleared! Starting fresh.\n")
             return 'continue'
 
@@ -425,7 +442,7 @@ def main():
             return
         cleaned_up = True
         ch = state.get('conversation_history', [])
-        if ch and len(ch) >= 2:
+        if ch and len(ch) >= 2 and not state.get('resumed_untouched'):
             try:
                 print("\n💭 Saving final memories before exit...")
                 lu = ch[-2]['content']
@@ -485,6 +502,14 @@ def main():
 
         print_welcome()
         state['conversation_history'] = []
+        if Config.RESUME_CONVERSATION:
+            history, saved_at = last_convo.load()
+            if history:
+                state['conversation_history'] = history
+                state['resumed_untouched'] = True
+                print(f"↩️  Picked up where you left off ({ago(saved_at)}, {len(history)} messages)."
+                      " Type 'clear' to start fresh.")
+                print()
 
         # Due reminders are said while the terminal is open (checked every few
         # seconds; if the server is running too, only one of them says each).

@@ -7,7 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { isGreeting } from './components/avatarPoses'
 import { useSakiSocket } from './hooks/useSakiSocket'
 import { useVoiceRecorder } from './hooks/useVoiceRecorder'
-import { useHandsFree } from './hooks/useHandsFree'
+import { BARGE_IN_KEY, readHandsFree, useHandsFree } from './hooks/useHandsFree'
 import { VoiceLines, type LineName } from './services/voiceLines'
 
 /**
@@ -346,6 +346,8 @@ export default function DesktopApp() {
   // hears when you speak. Paused while she thinks, talks or plays a voice line
   // (so she doesn't hear herself), while you type to her, and during push-to-talk.
   const [handsFreeOn, setHandsFreeOn] = useState(false)
+  // Talking over her while she speaks interrupts her (on by default; Electron keeps its own storage).
+  const [bargeIn] = useState(() => readHandsFree(BARGE_IN_KEY, true))
   useEffect(() => {
     window.sakiDesktop?.handsFree?.().then(setHandsFreeOn).catch(() => {})
     return window.sakiDesktop?.onHandsFree?.(setHandsFreeOn)
@@ -354,6 +356,9 @@ export default function DesktopApp() {
     enabled: handsFreeOn && saki.sttAvailable && recorder.supported,
     canListen: saki.status === 'online' && saki.sakiState === 'idle' && !saki.speaking
       && !linePlaying && !recorder.recording && !chatOpen,
+    // Talk over her while she speaks a reply: she stops and listens.
+    interruptible: bargeIn && saki.speaking && !linePlaying && !recorder.recording && !chatOpen,
+    onInterrupt: saki.stopSpeaking,
     onSpeechStart: poke,
     onUtterance: (audio) => {
       if (saki.sendAudio(audio)) play('nod')
@@ -401,7 +406,8 @@ export default function DesktopApp() {
     const msgs = saki.messages
     if (lastSeen.current < 0) { lastSeen.current = msgs.length; return }   // skip history on connect
     if (msgs.length <= lastSeen.current) { lastSeen.current = msgs.length; return }
-    const fresh = msgs.slice(lastSeen.current)
+    // Resumed messages (last time's chat, on connect) are old: no bubble for them.
+    const fresh = msgs.slice(lastSeen.current).filter(m => !m.resumed)
     lastSeen.current = msgs.length
     const reply = [...fresh].reverse().find(m => m.role === 'assistant' || m.role === 'error')
     const askedDance = fresh.some(m => m.role === 'user' && DANCE.test(m.text))
@@ -476,7 +482,7 @@ export default function DesktopApp() {
   }, [])
 
   const greetings = useMemo(
-    () => saki.messages.filter(m => m.role === 'user' && isGreeting(m.text)).length,
+    () => saki.messages.filter(m => m.role === 'user' && !m.resumed && isGreeting(m.text)).length,
     [saki.messages])
 
   const avatarScale = useAvatarScale()

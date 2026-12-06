@@ -180,7 +180,7 @@ const HANDS_FREE_STATUS: Record<string, string> = {
   starting: 'Opening the microphone…',
   listening: 'Listening: just talk',
   hearing: '● Hearing you… pause to send',
-  paused: 'Paused while SAKI thinks or talks',
+  paused: 'Paused while SAKI thinks or talks (talk over her to interrupt)',
   error: "Couldn't open the microphone",
 }
 
@@ -211,6 +211,12 @@ function VoiceInputView() {
                      : 'Just talk: SAKI hears when you start and answers when you pause'}
                    onToggle={() => handsFree.setEnabled(!handsFree.enabled)} />
       )}
+      {available && handsFree.enabled && (
+        <ToggleRow title="Interrupt by talking" on={handsFree.bargeIn}
+                   meta={handsFree.bargeIn ? 'Talk over SAKI and she stops to listen'
+                     : 'Off: she finishes speaking first'}
+                   onToggle={() => handsFree.setBargeIn(!handsFree.bargeIn)} />
+      )}
       {handsFree.enabled && handsFree.error && <p className="muted" style={{ color: 'var(--bad)' }}>{handsFree.error}</p>}
       <p className="muted">
         Your recording is transcribed by Groq Whisper and then answered like a typed message.
@@ -218,8 +224,10 @@ function VoiceInputView() {
       </p>
       <p className="muted">
         Hands-free keeps the microphone open (the browser shows it's in use) and pauses while
-        SAKI thinks or speaks, so she doesn't hear herself. Headphones work best. Turn it on in
-        one app only (dashboard <i>or</i> desktop), or both will answer.
+        SAKI thinks. While she speaks, talking over her clearly interrupts her; her own voice
+        from the speakers is filtered out, but headphones work best (if she keeps stopping
+        herself, switch off "Interrupt by talking"). Turn hands-free on in one app only
+        (dashboard <i>or</i> desktop), or both will answer.
       </p>
     </div>
   )

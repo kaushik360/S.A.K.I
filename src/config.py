@@ -90,6 +90,12 @@ class Config:
     WEB_LOOKUP_MODEL = os.getenv("WEB_LOOKUP_MODEL", "openai/gpt-oss-20b").strip()
     WEB_LOOKUP_MAX_TOKENS = 3000
 
+    # Pick up where you left off (src/last_conversation.py): the conversation
+    # is auto-saved after every reply and continued when you reconnect, unless
+    # it's older than RESUME_MAX_HOURS. RESUME_CONVERSATION=off = always fresh.
+    RESUME_CONVERSATION = os.getenv("RESUME_CONVERSATION", "on").strip().lower() not in ("off", "false", "0", "no")
+    RESUME_MAX_HOURS = 24
+
     # Desktop app: SAKI comments now and then on the app you switch to
     # (opt-in in her menu; only the window title and app name are sent).
     # At most one comment per COMMENT_MIN_SECONDS per connection.
