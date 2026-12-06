@@ -532,6 +532,7 @@ export default function DesktopApp() {
             listening: recorder.recording || handsFree.hearing,
             getListenLevel: recorder.recording ? recorder.getLevel : handsFree.getLevel,
             greetings,
+            mood: saki.mood,
             body,
             gesture,
             sleep: asleep ? 1 : 0,

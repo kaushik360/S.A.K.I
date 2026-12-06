@@ -28,7 +28,9 @@ export type ServerMessage =
   // proactive: SAKI said it on her own (a due reminder / a check-in), pushed to every
   // open app; spoken: this app gets the audio for it (only one app speaks it)
   | { type: 'assistant_message'; reply_id: number; text: string; memories_used: number
-      proactive?: Proactive; spoken?: boolean; reminder_id?: string }
+      proactive?: Proactive; spoken?: boolean; reminder_id?: string
+      // The face she picked for this reply (src/expressions.py); null = none
+      mood?: Mood | null }
   | { type: 'audio_chunk'; reply_id: number; index: number; mime: string; data: string }
   | { type: 'audio_end'; reply_id: number }
   | { type: 'voice_state'; enabled: boolean }
@@ -154,6 +156,11 @@ export type ClientMessage =
 
 /** Why SAKI spoke without being asked. */
 export type Proactive = 'reminder' | 'checkin'
+
+/** Faces she picks herself for a reply (the VRM preset expressions). */
+export type Mood = 'happy' | 'sad' | 'angry' | 'surprised' | 'relaxed' | 'neutral'
+/** The latest mood; a new id = a new reply (so the same mood twice still restarts). */
+export interface MoodSignal { name: Mood; id: number }
 
 /** What the server is doing right now (the avatar will react to this later). */
 export type SakiState = 'idle' | 'transcribing' | 'looking' | 'thinking'

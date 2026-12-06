@@ -76,7 +76,10 @@ MESSAGE FORMAT
                                                 a risky action waits for your Yes/No
         {"type": "action_result", "id": "ab12", "text": "...", "ok": true, "status": "done" | "declined" | "expired"}
         {"type": "transcript", "text": "what you said"}
-        {"type": "assistant_message", "reply_id": 3, "text": "...", "memories_used": 2}
+        {"type": "assistant_message", "reply_id": 3, "text": "...", "memories_used": 2,
+         "mood": "happy" | "sad" | "angry" | "surprised" | "relaxed" | "neutral" | null}
+                                                mood = the face she picked for this reply
+                                                (expressions.py; the tag is not in "text")
         {"type": "assistant_message", "reply_id": 4, "text": "Hey, reminder: drink water!",
          "memories_used": 0, "proactive": "reminder" | "checkin", "spoken": false,
          "reminder_id": "a1b2c3"}               SAKI on her own, pushed to EVERY open app
@@ -878,6 +881,7 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
                 reply_id=reply_id,
                 text=result.reply,
                 memories_used=len(result.memories_used),
+                mood=result.mood,
             )
             if conn["voice"] and app.state.tts is not None:
                 start_speech(ws, conn, reply_id, result.reply)
@@ -1084,13 +1088,15 @@ def start_window_comment(ws: WebSocket, conn: dict, app_name, title) -> None:
             return
         finally:
             conn["comment_busy"] = False
+        mood = getattr(reply, "mood", None)
         reply = (reply or "").strip()
         if not reply or reply.strip("-. ") == "" or conn["speaking_id"] is not None:
             return   # nothing to say, or she's already talking
         app.state.last_activity = time.monotonic()   # she just spoke: no check-in right after
         conn["reply_id"] += 1
         reply_id = conn["reply_id"]
-        await safe_send(ws, conn, "assistant_message", reply_id=reply_id, text=reply, memories_used=0)
+        await safe_send(ws, conn, "assistant_message", reply_id=reply_id, text=reply, memories_used=0,
+                        mood=mood)
         if conn["voice"] and app.state.tts is not None:
             start_speech(ws, conn, reply_id, reply)
 
@@ -1179,6 +1185,7 @@ async def maybe_check_in():
         prompt = checkin_prompt(kind, app.state.checkins.said_today())
         reply = await asyncio.to_thread(app.state.parts["ai_handler"].get_response, prompt,
                                         None, known)
+        mood = getattr(reply, "mood", None)
         reply = (reply or "").strip()
         if not reply or reply.strip("-. ") == "":
             # Nothing to say: still counts, so she doesn't ask the model every minute.
@@ -1187,7 +1194,7 @@ async def maybe_check_in():
         # The user may have started talking while the model was writing.
         if any(c["conn"]["busy"] for c in app.state.clients.values()):
             return
-        if await say_proactively(reply, "checkin"):
+        if await say_proactively(reply, "checkin", mood=mood):
             await asyncio.to_thread(app.state.checkins.record, kind, reply)
             log_event("info", "check-in", f"SAKI checked in ({kind})")
     except Exception as e:

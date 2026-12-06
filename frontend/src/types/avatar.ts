@@ -1,4 +1,4 @@
-import type { SakiState } from './chat'
+import type { MoodSignal, SakiState } from './chat'
 
 /**
  * What the avatar needs to know to look alive.
@@ -11,6 +11,7 @@ export interface AvatarSignals {
   listening: boolean             // YOU are holding 🎤 and talking
   getListenLevel: () => number   // loudness of YOUR voice right now, 0..1
   greetings: number              // how many times you've said hi so far (a new one = she waves)
+  mood?: MoodSignal | null       // the face she picked for her latest reply (VrmModel shows it)
   body?: BodyState               // desktop app only: picked up / falling / just landed
   // Desktop app only (avatarGestures.ts):
   gesture?: Gesture              // a one-off move; a new id plays it once

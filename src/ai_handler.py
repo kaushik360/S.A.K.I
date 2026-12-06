@@ -11,6 +11,7 @@ from datetime import datetime
 from groq import Groq
 from config import Config
 from reminders import TOOL_NAMES as REMINDER_TOOL_NAMES
+from expressions import MOOD_PROMPT, to_reply
 
 # PC control: how many rounds of actions one message may trigger
 # ("open notepad and youtube" = 2 actions, possibly in 2 rounds).
@@ -103,11 +104,13 @@ class AIHandler:
                 (reminders, check-ins), so the user can answer it
 
         Returns:
-            str: The AI's response, or None on error
+            str: The AI's response, or None on error. It is an expressions.Reply:
+            the mood tag she starts with is taken off and kept in .mood
+            ("happy", "sad", ... or None), for her face (see expressions.py).
         """
         
         # Build system prompt with optional memory context
-        system_content = self.system_prompt
+        system_content = self.system_prompt + "\n\n" + MOOD_PROMPT
         
         # Inject memories if provided
         if memories and len(memories) > 0:
@@ -205,6 +208,7 @@ class AIHandler:
                     # Extract the AI's response text. If it ran actions but wrote
                     # nothing, report the action results instead of a blank reply.
                     ai_message = message.content
+                    ai_message = to_reply(ai_message)   # mood tag off, kept in .mood
                     if (not ai_message or not ai_message.strip()) and results:
                         ai_message = " ".join(results)
                     return ai_message

@@ -159,6 +159,7 @@ function App() {
               listening: recorder.recording || handsFree.hearing,
               getListenLevel: recorder.recording ? recorder.getLevel : handsFree.getLevel,
               greetings,
+              mood: saki.mood,
             }}
             isDark={theme === 'dark'}
             showGrid={showGrid}

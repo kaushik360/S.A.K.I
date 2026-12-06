@@ -46,6 +46,7 @@ class ChatResult:
     error: Optional[str] = None               # Human-readable error, if any
     memories_used: List[Dict] = field(default_factory=list)
     memories_stored: int = 0                  # New memories saved this turn
+    mood: Optional[str] = None                # The face she picked (expressions.py)
 
     @property
     def ok(self) -> bool:
@@ -157,7 +158,8 @@ class SakiSession:
 
         self._append_to_history(user_message, reply)
 
-        return ChatResult(reply=reply, memories_used=memories, memories_stored=stored)
+        return ChatResult(reply=reply, memories_used=memories, memories_stored=stored,
+                          mood=getattr(reply, "mood", None))
 
     def add_proactive_line(self, text: str):
         """SAKI said this on her own (a reminder or check-in)."""

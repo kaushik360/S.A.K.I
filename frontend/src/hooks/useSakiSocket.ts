@@ -9,6 +9,7 @@ import type {
   LogEntry,
   MemoryItem,
   MemoryStats,
+  MoodSignal,
   PairedDevice,
   SakiState,
   SavedConversation,
@@ -54,6 +55,8 @@ export function useSakiSocket(client: 'dashboard' | 'desktop' = 'dashboard') {
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const [sakiState, setSakiState] = useState<SakiState>('idle')
   const [speaking, setSpeaking] = useState(false)
+  // The face she picked for her latest reply (shown by the avatar while she says it).
+  const [mood, setMood] = useState<MoodSignal | null>(null)
   const [voiceEnabled, setVoiceEnabled] = useState(false)
   const [voiceAvailable, setVoiceAvailable] = useState(false)
   const [sttAvailable, setSttAvailable] = useState(false)
@@ -258,6 +261,10 @@ export function useSakiSocket(client: 'dashboard' | 'desktop' = 'dashboard') {
             // A reminder / check-in that another app speaks must not cut off
             // audio playing here; only a spoken one takes over the player.
             if (!msg.proactive || msg.spoken) player.begin(msg.reply_id)
+            if (msg.mood) {
+              const name = msg.mood
+              setMood(prev => ({ name, id: (prev?.id ?? 0) + 1 }))
+            }
             setMessages(prev => [...prev, {
               id: nextId.current++, role: 'assistant', text: msg.text,
               ...(msg.proactive ? { proactive: msg.proactive } : {}),
@@ -504,7 +511,7 @@ export function useSakiSocket(client: 'dashboard' | 'desktop' = 'dashboard') {
   const getSpeechLevel = useCallback(() => player.getLevel(), [player])
 
   return {
-    messages, status, sakiState, speaking,
+    messages, status, sakiState, speaking, mood,
     voiceEnabled, voiceAvailable, sttAvailable, visionAvailable,
     liveEnabled, liveGlances, liveRemaining, setLive, sendLiveFrame, confirmAction,
     authState, authError, isLocal, pairing, devices, remoteUrl,

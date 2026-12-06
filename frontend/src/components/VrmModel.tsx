@@ -8,6 +8,7 @@ import { AvatarMotion, rigFromBones } from './avatarMotion'
 import { VrmPoser } from './avatarPoses'
 import { GestureClock } from './avatarGestures'
 import type { AvatarSignals } from '../types/avatar'
+import type { Mood } from '../types/chat'
 
 /**
  * SAKI as a VRM avatar (frontend/public/models/saki.vrm, made in VRoid Studio).
@@ -45,6 +46,15 @@ const MOUTH_SHAPES: MouthShape[] = ['aa', 'ih', 'ou', 'ee', 'oh']
 // How often each shape is picked while talking (open "aa"/"oh" most of the time).
 const MOUTH_WEIGHTS: Record<MouthShape, number> = { aa: 0.42, oh: 0.2, ee: 0.16, ih: 0.14, ou: 0.08 }
 
+// Faces she picks herself for a reply (src/expressions.py): how strong each
+// one is (full VRoid presets are too much; "happy" at 1 shuts her eyes).
+const MOOD_STRENGTH: Record<Mood, number> = {
+  happy: 0.6, sad: 0.6, angry: 0.5, surprised: 0.45, relaxed: 0.55, neutral: 0,
+}
+const MOOD_NAMES = ['happy', 'sad', 'angry', 'surprised', 'relaxed'] as const
+const MOOD_HOLD_S = 6            // shown this long after the reply arrives...
+const MOOD_AFTER_SPEECH_S = 2.5  // ...or until this long after she stops talking
+
 /** Blinking, lip-sync and where her eyes look. */
 class VrmFace {
   private nextBlink = 1.5
@@ -56,6 +66,9 @@ class VrmFace {
   private lastState: AvatarSignals['sakiState'] = 'idle'
   private gestures = new GestureClock()
   private mood = { happy: 0, relaxed: 0, surprised: 0, oh: 0 }
+  // The face she picked for her latest reply, and how far it's faded in (0..1).
+  private picked: { name: Mood; id: number; until: number } | null = null
+  private pickedWeight: Record<(typeof MOOD_NAMES)[number], number> = { happy: 0, sad: 0, angry: 0, surprised: 0, relaxed: 0 }
   private sleep = 0
 
   constructor(private vrm: VRM) {}
@@ -123,9 +136,26 @@ class VrmFace {
     const happy = Math.max(laugh, g.weight(t, 'bounce'), g.weight(t, 'dance', 0.4, 0.6) * 0.8, g.weight(t, 'goodbye') * 0.7)
     this.mood.happy += (happy * (1 - this.mood.surprised) - this.mood.happy) * ease(8)
     this.mood.relaxed += (this.sleep * 0.6 - this.mood.relaxed) * ease(3)
-    this.set('surprised', this.mood.surprised)
-    this.set('happy', this.mood.happy)
-    this.set('relaxed', this.mood.relaxed)
+
+    // The face she picked herself for her reply: fades in when the reply
+    // arrives, stays while she says it, fades out a moment after. Toned down
+    // while her mouth is open, so lip-sync still reads.
+    if (s.mood && s.mood.id !== this.picked?.id) {
+      this.picked = { name: s.mood.name, id: s.mood.id, until: t + MOOD_HOLD_S }
+    }
+    if (this.picked && s.speaking) this.picked.until = Math.max(this.picked.until, t + MOOD_AFTER_SPEECH_S)
+    const talking = 1 - 0.3 * this.mouthOpen
+    for (const name of MOOD_NAMES) {
+      const on = this.picked?.name === name && t < this.picked.until && this.sleep < 0.5
+      const target = on ? MOOD_STRENGTH[name] * talking : 0
+      this.pickedWeight[name] += (target - this.pickedWeight[name]) * ease(on ? 5 : 1.5)
+    }
+    const picked = this.pickedWeight
+    this.set('surprised', Math.max(this.mood.surprised, picked.surprised))
+    this.set('happy', Math.max(this.mood.happy, picked.happy))
+    this.set('relaxed', Math.max(this.mood.relaxed, picked.relaxed))
+    this.set('sad', picked.sad * (1 - this.mood.surprised))
+    this.set('angry', picked.angry * (1 - this.mood.surprised))
   }
 
   /** Face animation switched off: neutral face. */
@@ -134,7 +164,7 @@ class VrmFace {
     if (!em) return
     em.setValue('blink', 0)
     for (const shape of MOUTH_SHAPES) em.setValue(shape, 0)
-    for (const name of ['surprised', 'happy', 'relaxed']) this.set(name, 0)
+    for (const name of MOOD_NAMES) this.set(name, 0)
   }
 }
 
