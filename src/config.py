@@ -81,6 +81,15 @@ class Config:
     # How long a Yes/No card for a risky action stays valid.
     ACTION_CONFIRM_SECONDS = 120
 
+    # Web lookup (src/web_lookup.py): SAKI searches the web herself for current
+    # facts (news, prices, scores, weather...) with Groq's built-in browser
+    # search, same key. WEB_LOOKUP=off in .env turns it off. One lookup reads
+    # ~5k tokens of search results (counts against Groq's per-minute limit).
+    WEB_LOOKUP = os.getenv("WEB_LOOKUP", "on").strip().lower() not in ("off", "false", "0", "no")
+    # Must be a Groq model with browser_search (openai/gpt-oss-20b or -120b).
+    WEB_LOOKUP_MODEL = os.getenv("WEB_LOOKUP_MODEL", "openai/gpt-oss-20b").strip()
+    WEB_LOOKUP_MAX_TOKENS = 3000
+
     # Desktop app: SAKI comments now and then on the app you switch to
     # (opt-in in her menu; only the window title and app name are sent).
     # At most one comment per COMMENT_MIN_SECONDS per connection.

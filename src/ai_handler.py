@@ -12,6 +12,7 @@ from groq import Groq
 from config import Config
 from reminders import TOOL_NAMES as REMINDER_TOOL_NAMES
 from expressions import MOOD_PROMPT, to_reply
+from web_lookup import LOOKUP_PROMPT, TOOL_NAME as LOOKUP_TOOL_NAME
 
 # PC control: how many rounds of actions one message may trigger
 # ("open notepad and youtube" = 2 actions, possibly in 2 rounds).
@@ -121,10 +122,12 @@ class AIHandler:
 
         if tools and run_tool:
             names = {t["function"]["name"] for t in tools}
-            if names - REMINDER_TOOL_NAMES:
+            if names - REMINDER_TOOL_NAMES - {LOOKUP_TOOL_NAME}:
                 system_content += "\n\n" + TOOLS_PROMPT
             if names & REMINDER_TOOL_NAMES:
                 system_content += "\n\n" + REMINDERS_PROMPT
+            if LOOKUP_TOOL_NAME in names:
+                system_content += "\n\n" + LOOKUP_PROMPT
 
         # Things she said on her own a few minutes ago (reminders, check-ins).
         # Only here, never in the history, so they are not saved as memories.

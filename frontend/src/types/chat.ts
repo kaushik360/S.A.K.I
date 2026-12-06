@@ -21,7 +21,8 @@ export type ServerMessage =
   // A live glance finished (vision requests left today, if known)
   | { type: 'live_seen'; remaining: number | null }
   // PC control: something SAKI did, a risky action waiting for Yes/No, and its outcome
-  | { type: 'action'; text: string; ok: boolean }
+  // sources: pages a web lookup used (src/web_lookup.py)
+  | { type: 'action'; text: string; ok: boolean; sources?: WebSource[] }
   | { type: 'action_confirm'; id: string; summary: string }
   | { type: 'action_result'; id: string; text: string; ok: boolean; status: 'done' | 'declined' | 'expired' }
   | { type: 'transcript'; text: string }
@@ -157,6 +158,9 @@ export type ClientMessage =
 /** Why SAKI spoke without being asked. */
 export type Proactive = 'reminder' | 'checkin'
 
+/** A page SAKI's web lookup used. */
+export interface WebSource { title: string; url: string; site: string }
+
 /** Faces she picks herself for a reply (the VRM preset expressions). */
 export type Mood = 'happy' | 'sad' | 'angry' | 'surprised' | 'relaxed' | 'neutral'
 /** The latest mood; a new id = a new reply (so the same mood twice still restarts). */
@@ -176,6 +180,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'error' | 'notice' | 'action' | 'confirm'
   text: string
   ok?: boolean                    // action: did it work?
+  sources?: WebSource[]           // action: web lookup sources
   actionId?: string               // confirm: which action
   status?: 'pending' | 'sending' | 'done' | 'declined' | 'expired'   // confirm
   result?: string                 // confirm: what happened after Yes/No

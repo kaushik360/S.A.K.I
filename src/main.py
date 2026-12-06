@@ -8,6 +8,7 @@ from config import Config
 from conversation_manager import ConversationManager
 from memory_manager import MemoryManager
 import reminders
+import web_lookup
 import sys
 import signal
 import atexit
@@ -54,6 +55,7 @@ def main():
         'voice_enabled': False,
         'conversation_history': [],
         'reminder_followup': False,   # next message gets the reminder tools
+        'lookup_followup': False,     # next message gets the web lookup tool
         'said_on_own': [],            # (time, text) of reminders she said, as context
     }
     reminder_store = reminders.ReminderStore()
@@ -74,8 +76,23 @@ def main():
         # reminder request, or right after one was set or said ("snooze it").
         use_reminders = reminders.wants_reminder(user_input) or state['reminder_followup']
         state['reminder_followup'] = False
+        # Web lookup (web_lookup.py): when it sounds like it needs fresh facts.
+        use_lookup = Config.WEB_LOOKUP and (web_lookup.wants_lookup(user_input) or state['lookup_followup'])
+        state['lookup_followup'] = False
+        tools = (reminders.tool_specs() if use_reminders else []) + (web_lookup.tool_specs() if use_lookup else [])
 
         def run_tool(name, args):
+            if name == web_lookup.TOOL_NAME:
+                try:
+                    found = web_lookup.look_up(ai_handler.client, args)
+                except web_lookup.WebLookupError as e:
+                    print(f"🔎 {e}")
+                    return f"Lookup failed: {e}"
+                print(f"🔎 Looked up: {found.question}")
+                for source in found.sources:
+                    print(f"   · {source['title']} ({source['site']})")
+                state['lookup_followup'] = True
+                return web_lookup.result_for_model(found)
             try:
                 result = reminders.run(reminder_store, name, args)
             except reminders.ReminderError as e:
@@ -89,8 +106,8 @@ def main():
             user_message=user_input,
             conversation_history=state['conversation_history'],
             memories=relevant_memories,
-            tools=reminders.tool_specs() if use_reminders else None,
-            run_tool=run_tool if use_reminders else None,
+            tools=tools or None,
+            run_tool=run_tool if tools else None,
             proactive_lines=[text for t, text in state['said_on_own']
                              if time.time() - t < Config.PROACTIVE_CONTEXT_MINUTES * 60] or None,
         )

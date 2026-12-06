@@ -89,9 +89,19 @@ function ChatView() {
             </div>
           )
           : m.role === 'action' ? (
-            /* Something SAKI did on the PC */
+            /* Something SAKI did on the PC, a reminder, or a web lookup (with its sources) */
             <div key={m.id} className="bubble bubble-action" data-ok={m.ok}>
-              {m.ok ? (m.text.startsWith('⏰') ? '' : '⚙️') : '⚠️'} {m.text}
+              {m.ok ? (/^[⏰🔎]/u.test(m.text) ? '' : '⚙️') : '⚠️'} {m.text}
+              {m.sources && (
+                <ul className="action-sources">
+                  {m.sources.filter(s => /^https?:\/\//.test(s.url)).map(s => (
+                    <li key={s.url}>
+                      <a href={s.url} target="_blank" rel="noopener noreferrer" title={s.title}>{s.title}</a>
+                      <span className="action-site"> · {s.site}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )
           : m.role === 'confirm' ? (

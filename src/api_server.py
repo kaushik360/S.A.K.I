@@ -72,6 +72,9 @@ MESSAGE FORMAT
                                                 switched off (reason says why, if not asked)
         {"type": "live_seen", "remaining": 840} a live glance finished (requests left today)
         {"type": "action", "text": "Opened Spotify", "ok": true}   SAKI did something on the PC
+        {"type": "action", "text": "🔎 Looked up: ...", "ok": true,
+         "sources": [{"title": "...", "url": "https://...", "site": "bbc.com"}]}
+                                                she searched the web (web_lookup.py)
         {"type": "action_confirm", "id": "ab12", "summary": "Close 2 windows: ...?"}
                                                 a risky action waits for your Yes/No
         {"type": "action_result", "id": "ab12", "text": "...", "ok": true, "status": "done" | "declined" | "expired"}
@@ -152,6 +155,8 @@ from pc_control import ActionError
 from voice_service import SpeechToText, TextToSpeech, prepare_speech
 from devices import DeviceRegistry
 import reminders
+import web_lookup
+from web_lookup import WebLookupError
 from reminders import ReminderError, ReminderStore
 from proactive import CheckinPlanner, checkin_prompt
 
@@ -306,6 +311,8 @@ async def lifespan(app: FastAPI):
     app.state.reminders = ReminderStore()
     app.state.checkins = CheckinPlanner()
     app.state.reminder_tools = reminders.tool_specs()
+    # Web lookup (web_lookup.py): Groq browser search, same key.
+    app.state.lookup_tools = web_lookup.tool_specs() if Config.WEB_LOOKUP else None
     app.state.clients = {}
     app.state.last_activity = time.monotonic()   # last user message or proactive line
     app.state.checkin_busy = False
@@ -493,7 +500,9 @@ async def chat_socket(ws: WebSocket):
             # busy = a chat turn is running; client = "dashboard" | "desktop"
             # (from the hello message; decides who speaks a reminder);
             # reminder_followup = next turn gets the reminder tools ("snooze it")
-            "busy": False, "client": "dashboard", "reminder_followup": False}
+            "busy": False, "client": "dashboard", "reminder_followup": False,
+            # lookup_followup = she looked something up last turn ("and tomorrow?")
+            "lookup_followup": False}
     session_id = uuid.uuid4().hex[:8]
     app.state.clients[session_id] = {"ws": ws, "conn": conn, "session": session,
                                      "remote": remote, "since": time.monotonic()}
@@ -571,6 +580,7 @@ def environment_info() -> dict:
         "voice_input": app.state.stt is not None,
         "vision": app.state.vision is not None,
         "pc_control": app.state.pc_tools is not None,
+        "web_lookup": Config.WEB_LOOKUP_MODEL if Config.WEB_LOOKUP else "off",
         "proactive": Config.PROACTIVE,
         "checkin_quiet_hours": f"{Config.CHECKIN_QUIET_START}-{Config.CHECKIN_QUIET_END}",
         "checkin_max_per_day": Config.CHECKIN_MAX_PER_DAY,
@@ -850,7 +860,10 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
             tools += app.state.pc_tools
         if reminders.wants_reminder(text) or conn["reminder_followup"]:
             tools += app.state.reminder_tools
+        if app.state.lookup_tools and (web_lookup.wants_lookup(text) or conn["lookup_followup"]):
+            tools += app.state.lookup_tools
         conn["reminder_followup"] = False
+        conn["lookup_followup"] = False
         tools = tools or None
         run_tool = make_tool_runner(conn, actions) if tools else None
         await send(ws, "status", state="thinking")
@@ -861,14 +874,16 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
         result = await asyncio.to_thread(session.chat, text, False, notes,
                                          camera_on or conn["live"], live_notes,
                                          tools, run_tool)
-        conn["acted_last_turn"] = any(not e.get("reminder") for e in actions)
+        conn["acted_last_turn"] = any(not e.get("reminder") and not e.get("lookup") for e in actions)
         conn["reminder_followup"] = any(e.get("reminder") for e in actions)
+        conn["lookup_followup"] = any(e.get("lookup") for e in actions)
         # Show what she did (and Yes/No cards) before her reply.
         for entry in actions:
             if entry["kind"] == "confirm":
                 await send(ws, "action_confirm", id=entry["id"], summary=entry["summary"])
             else:
-                await send(ws, "action", text=entry["text"], ok=entry["ok"])
+                await send(ws, "action", text=entry["text"], ok=entry["ok"],
+                           **({"sources": entry["sources"]} if entry.get("sources") else {}))
     except Exception as e:
         log_event("error", "chat", f"Chat turn failed: {e}")
         await send(ws, "error", message="Something went wrong on SAKI's side.")
@@ -939,6 +954,24 @@ def make_tool_runner(conn: dict, actions: list):
     Every action is recorded in `actions` (shown in the chat) and in the logs.
     """
     def run_tool(name: str, args) -> str:
+        if name == web_lookup.TOOL_NAME:
+            try:
+                found = web_lookup.look_up(app.state.parts["ai_handler"].client, args)
+            except WebLookupError as e:
+                log_event("warning", "web lookup", str(e))
+                actions.append({"kind": "done", "text": f"🔎 {e}", "ok": False, "lookup": True})
+                return f"Lookup failed: {e}"
+            log_event("info", "web lookup", f"Looked up: {found.question}")
+            actions.append({"kind": "done", "text": f"🔎 Looked up: {found.question}", "ok": True,
+                            "lookup": True, "sources": found.sources})
+            return web_lookup.result_for_model(found)
+        if name not in reminders.TOOL_NAMES and any(e.get("lookup") for e in actions):
+            # Web text came into this turn: no PC actions now (a web page must
+            # never be able to make SAKI act on the PC). The user can ask again.
+            actions.append({"kind": "done", "text": "Didn't act on the PC right after reading the web; ask me again.",
+                            "ok": False})
+            return ("Not done: PC actions aren't allowed in the same message as a web lookup. "
+                    "Tell the user to ask for it again in a new message.")
         if name in reminders.TOOL_NAMES:
             try:
                 result = reminders.run(app.state.reminders, name, args)

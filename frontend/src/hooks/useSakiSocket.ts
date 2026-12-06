@@ -220,7 +220,10 @@ export function useSakiSocket(client: 'dashboard' | 'desktop' = 'dashboard') {
             addMessage('user', `🎤 ${msg.text}`)
             break
           case 'action':
-            setMessages(prev => [...prev, { id: nextId.current++, role: 'action', text: msg.text, ok: msg.ok }])
+            setMessages(prev => [...prev, {
+              id: nextId.current++, role: 'action', text: msg.text, ok: msg.ok,
+              ...(msg.sources?.length ? { sources: msg.sources } : {}),
+            }])
             break
           case 'action_confirm':
             setMessages(prev => [...prev, {

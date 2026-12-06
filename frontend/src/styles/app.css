@@ -413,6 +413,12 @@ body {
   background: var(--accent-soft); border-radius: 8px;
 }
 .bubble-action[data-ok='false'] { color: var(--warn); }
+/* Web lookup: the pages she used */
+.action-sources { margin: 4px 0 0; padding: 0 0 0 14px; font-family: var(--font); }
+.action-sources li { margin: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-sources a { color: var(--accent); text-decoration: none; }
+.action-sources a:hover { text-decoration: underline; }
+.action-site { color: var(--text-dim); }
 .bubble-confirm {
   align-self: stretch; padding: 10px 12px; font-size: 13px;
   border: 1px solid var(--warn); border-radius: 12px; background: var(--bubble-saki);
