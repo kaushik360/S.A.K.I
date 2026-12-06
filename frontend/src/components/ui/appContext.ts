@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import type { useSakiSocket } from '../../hooks/useSakiSocket'
 import type { VoiceRecorder } from '../../hooks/useVoiceRecorder'
 import type { Camera } from '../../hooks/useCamera'
+import type { HandsFreeState } from '../../hooks/useHandsFree'
 
 /** The panels a sidebar item can open. */
 export type ViewId =
@@ -13,9 +14,19 @@ export type Theme = 'dark' | 'light'
  * Everything the dashboard panels need, shared through React "context" so
  * App.tsx doesn't have to pass dozens of props down through every component.
  */
+/** Hands-free talking (useHandsFree): the mic stays open, SAKI hears when you speak. */
+export interface HandsFree {
+  enabled: boolean
+  setEnabled: (on: boolean) => void
+  state: HandsFreeState
+  error: string | null
+  available: boolean             // voice input works on the server and in this browser
+}
+
 export interface AppState {
   saki: ReturnType<typeof useSakiSocket>
   recorder: VoiceRecorder
+  handsFree: HandsFree
   camera: Camera
   modelLoaded: boolean
   theme: Theme

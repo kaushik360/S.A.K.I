@@ -38,6 +38,13 @@ contextBridge.exposeInMainWorld('sakiDesktop', {
   },
   // She dozed off / woke up (main.js pauses walks while she sleeps).
   setAsleep: (on) => ipcRenderer.send('saki:asleep', !!on),
+  // Hands-free talking on/off (checkbox in her menu), and when it changes.
+  handsFree: () => ipcRenderer.invoke('saki:hands-free'),
+  onHandsFree: (cb) => {
+    const listener = (_e, on) => cb(!!on)
+    ipcRenderer.on('saki:hands-free', listener)
+    return () => ipcRenderer.removeListener('saki:hands-free', listener)
+  },
   // The hotkey's name, for the hint under the chat box.
   talkKey: () => ipcRenderer.invoke('saki:talk-key'),
   // Body state from the physics in main.js: 'standing' | 'held' | 'falling' | 'landing' | 'sitting' | 'walkLeft' | 'walkRight' | 'peekLeft' | 'peekRight'.

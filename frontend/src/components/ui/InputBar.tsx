@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Camera as CameraIcon, CameraOff, Eye, Mic, Radio, SendHorizontal, Sparkle } from 'lucide-react'
+import { Camera as CameraIcon, CameraOff, Ear, Eye, Mic, Radio, SendHorizontal, Sparkle } from 'lucide-react'
 import { useApp } from './appContext'
 import { usePushToTalk } from '../../hooks/usePushToTalk'
 import type { CameraFrame } from '../../hooks/useSakiSocket'
@@ -28,7 +28,7 @@ function CameraPreview({ stream, live }: { stream: MediaStream; live: boolean })
 
 /** Bottom-centre message bar: type, hold 🎤 to talk, turn on the camera, look, or send. */
 export function InputBar() {
-  const { saki, recorder, camera, setActiveView, activeView } = useApp()
+  const { saki, recorder, camera, handsFree, setActiveView, activeView } = useApp()
   const [draft, setDraft] = useState('')
   const online = saki.status === 'online'
   const busy = saki.sakiState !== 'idle'
@@ -81,8 +81,13 @@ export function InputBar() {
   }
 
   const toggleCamera = () => { if (cameraOn) camera.stop(); else void camera.start() }
+  const handsFreeHint = !handsFree.enabled ? null
+    : handsFree.state === 'error' ? handsFree.error
+    : handsFree.state === 'hearing' ? '● Hearing you… pause to send'
+    : handsFree.state === 'listening' ? 'Hands-free: just talk'
+    : null
   const hint = ptt.recording ? '● Recording… release to send'
-    : ptt.hint || (camera.state === 'error' ? camera.error : null)
+    : ptt.hint || handsFreeHint || (camera.state === 'error' ? camera.error : null)
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter sends, Shift+Enter makes a new line; not while composing (IME).
@@ -136,6 +141,18 @@ export function InputBar() {
           <button className="round-btn look-btn pressable" onClick={look} disabled={!online || busy}
                   aria-label="Look: send with the camera picture" title="Look: SAKI looks at you (sends what you typed)">
             <Eye size={19} />
+          </button>
+        )}
+        {voiceIn && (
+          <button className="round-btn pressable" data-on={handsFree.enabled}
+                  data-rec={handsFree.state === 'hearing'}
+                  onClick={() => handsFree.setEnabled(!handsFree.enabled)}
+                  aria-pressed={handsFree.enabled}
+                  aria-label={handsFree.enabled ? 'Turn hands-free off' : 'Turn hands-free on'}
+                  title={handsFree.enabled
+                    ? 'Hands-free on: the mic stays open, SAKI answers when you pause. Click to turn off.'
+                    : 'Hands-free: just talk, no button to hold (the mic stays open)'}>
+            <Ear size={19} />
           </button>
         )}
         {voiceIn && (

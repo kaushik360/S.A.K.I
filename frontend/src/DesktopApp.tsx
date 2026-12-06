@@ -7,6 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { isGreeting } from './components/avatarPoses'
 import { useSakiSocket } from './hooks/useSakiSocket'
 import { useVoiceRecorder } from './hooks/useVoiceRecorder'
+import { useHandsFree } from './hooks/useHandsFree'
 import { VoiceLines, type LineName } from './services/voiceLines'
 
 /**
@@ -34,6 +35,9 @@ interface SakiDesktopBridge {
   onGesture?: (cb: (name: GestureName) => void) => () => void
   onCursor?: (cb: (p: { x: number; y: number }) => void) => () => void
   setAsleep?: (on: boolean) => void
+  // Hands-free talking on/off (her menu); onHandsFree fires when it changes.
+  handsFree?: () => Promise<boolean>
+  onHandsFree?: (cb: (on: boolean) => void) => () => void
 }
 declare global {
   interface Window { sakiDesktop?: SakiDesktopBridge }
@@ -337,6 +341,29 @@ export default function DesktopApp() {
 
   // Anything happening keeps her awake (or wakes her).
   useEffect(() => { poke() }, [saki.messages.length, chatOpen, saki.speaking, recorder.recording, saki.sakiState, body, poke])
+
+  // ---- Hands-free talking (her menu: "Hands-free"): the mic stays open and she
+  // hears when you speak. Paused while she thinks, talks or plays a voice line
+  // (so she doesn't hear herself), while you type to her, and during push-to-talk.
+  const [handsFreeOn, setHandsFreeOn] = useState(false)
+  useEffect(() => {
+    window.sakiDesktop?.handsFree?.().then(setHandsFreeOn).catch(() => {})
+    return window.sakiDesktop?.onHandsFree?.(setHandsFreeOn)
+  }, [])
+  const handsFree = useHandsFree({
+    enabled: handsFreeOn && saki.sttAvailable && recorder.supported,
+    canListen: saki.status === 'online' && saki.sakiState === 'idle' && !saki.speaking
+      && !linePlaying && !recorder.recording && !chatOpen,
+    onSpeechStart: poke,
+    onUtterance: (audio) => {
+      if (saki.sendAudio(audio)) play('nod')
+      else { setBubble({ text: "I can't reach my brain right now.", kind: 'error' }); playLine('error-short') }
+    },
+  })
+  useEffect(() => {
+    if (handsFree.error) { setBubble({ text: handsFree.error, kind: 'error' }); hideIn(5000) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handsFree.error])
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (asleepRef.current || busyRef.current || Date.now() - lastActive.current < DOZE_MS) return
@@ -405,7 +432,7 @@ export default function DesktopApp() {
   }, [saki.speaking, hideIn])
 
   // Status lines: listening / thinking (only when no reply is showing).
-  const status = recorder.recording ? 'Listening…'
+  const status = recorder.recording || handsFree.hearing ? 'Listening…'
     : asleep ? 'Zzz…'
     : saki.sakiState === 'transcribing' ? '…'
     : saki.sakiState === 'thinking' ? '…'
@@ -502,8 +529,8 @@ export default function DesktopApp() {
             sakiState: saki.sakiState,
             speaking: saki.speaking || linePlaying,
             getSpeechLevel,
-            listening: recorder.recording,
-            getListenLevel: recorder.getLevel,
+            listening: recorder.recording || handsFree.hearing,
+            getListenLevel: recorder.recording ? recorder.getLevel : handsFree.getLevel,
             greetings,
             body,
             gesture,

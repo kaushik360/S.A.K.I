@@ -122,7 +122,8 @@ function createWindow() {
 }
 
 // ---- Settings (saved in Electron's userData folder, not in the repo).
-let settings = { comments: false, walk: true, size: 1 }   // walk: idle strolls on her own; size: 0.5-1.25
+// walk: idle strolls on her own; size: 0.5-1.25; handsFree: mic stays open, she hears when you talk
+let settings = { comments: false, walk: true, size: 1, handsFree: false }
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json')
 function loadSettings() {
   try { settings = { ...settings, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) } } catch { /* first run */ }
@@ -178,6 +179,13 @@ function buildMenu() {
         tray?.setContextMenu(buildMenu())
       } },
     { label: `Talk to SAKI (${TALK_KEY})`, click: () => win?.webContents.send('saki:talk') },
+    { label: 'Hands-free (just talk, the mic stays open)', type: 'checkbox', checked: settings.handsFree,
+      click: (item) => {
+        settings.handsFree = item.checked
+        saveSettings()
+        win?.webContents.send('saki:hands-free', settings.handsFree)
+        tray?.setContextMenu(buildMenu())
+      } },
     { label: 'Open dashboard', click: () => shell.openExternal(FRONTEND) },
     { label: "Comment on what I'm doing (sends window titles to the AI)", type: 'checkbox', checked: settings.comments,
       click: (item) => {
@@ -651,6 +659,7 @@ ipcMain.on('saki:interactive', (_e, on) => {
 })
 
 ipcMain.handle('saki:talk-key', () => TALK_KEY)
+ipcMain.handle('saki:hands-free', () => !!settings.handsFree)
 
 ipcMain.on('saki:drag', (_e, start) => {
   if (!win) return

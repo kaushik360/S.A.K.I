@@ -13,6 +13,7 @@ import { InputBar } from './components/ui/InputBar'
 import { PairingScreen } from './components/ui/PairingScreen'
 import { useSakiSocket } from './hooks/useSakiSocket'
 import { useVoiceRecorder } from './hooks/useVoiceRecorder'
+import { readHandsFree, useHandsFree, writeHandsFree } from './hooks/useHandsFree'
 import { useCamera } from './hooks/useCamera'
 import { useLiveVision } from './hooks/useLiveVision'
 import { useMediaQuery } from './hooks/useMediaQuery'
@@ -24,6 +25,7 @@ import './styles/app.css'
 // (on screens up to 1180px the sidebar and panel are narrower).
 const EDGE = 24, GAP = 16, RIGHT = 340, TOP = 104, BOTTOM = 130
 const SIDEBAR = { wide: 280, compact: 240 }
+const HANDS_FREE_KEY = 'saki-hands-free'
 const PANEL = { wide: 360, compact: 320 }
 
 /** Remember small per-browser preferences (theme, grid). Never required to work. */
@@ -42,6 +44,23 @@ function App() {
   const recorder = useVoiceRecorder()
   // Webcam: SAKI's eyes. Off until you switch it on in the message bar.
   const camera = useCamera()
+
+  // Hands-free talking: the mic stays open and SAKI hears when you start and
+  // stop speaking. Paused while she thinks or talks (so she doesn't hear
+  // herself) and while a 🎤 button is held.
+  const [handsFreeOn, setHandsFreeOn] = useState(() => readHandsFree(HANDS_FREE_KEY))
+  const handsFreeAvailable = saki.sttAvailable && recorder.supported
+  const handsFree = useHandsFree({
+    enabled: handsFreeOn && handsFreeAvailable,
+    canListen: saki.status === 'online' && saki.sakiState === 'idle' && !saki.speaking && !recorder.recording,
+    onUtterance: (audio) => {
+      // Same as a 🎤 recording: with the camera on, the current frame goes along.
+      const image = camera.state === 'on' && saki.visionAvailable ? camera.capture() : null
+      saki.sendAudio(audio, image ? { image, look: false } : undefined)
+    },
+  })
+  const setHandsFree = (on: boolean) => { setHandsFreeOn(on); writeHandsFree(HANDS_FREE_KEY, on) }
+
   // Live mode: while on, SAKI keeps watching (frames sent only when the picture changes).
   useLiveVision(camera, saki.liveEnabled, saki.sendLiveFrame)
   // Camera switched off (or lost): live mode goes off too.
@@ -119,6 +138,10 @@ function App() {
 
   const appState: AppState = {
     saki, recorder, camera, modelLoaded,
+    handsFree: {
+      enabled: handsFreeOn, setEnabled: setHandsFree, available: handsFreeAvailable,
+      state: handsFree.state, error: handsFree.error,
+    },
     theme, setTheme, showGrid, setShowGrid, orbit, setOrbit, showDebug, setShowDebug,
     moodLight, setMoodLight, faceAnimation, setFaceAnimation,
     activeView, setActiveView, compact,
@@ -133,8 +156,8 @@ function App() {
               sakiState: saki.sakiState,
               speaking: saki.speaking,
               getSpeechLevel: saki.getSpeechLevel,
-              listening: recorder.recording,
-              getListenLevel: recorder.getLevel,
+              listening: recorder.recording || handsFree.hearing,
+              getListenLevel: recorder.recording ? recorder.getLevel : handsFree.getLevel,
               greetings,
             }}
             isDark={theme === 'dark'}

@@ -166,8 +166,16 @@ function VoiceOutputView() {
 }
 
 /* ---------------- Voice Input ---------------- */
+const HANDS_FREE_STATUS: Record<string, string> = {
+  starting: 'Opening the microphone…',
+  listening: 'Listening: just talk',
+  hearing: '● Hearing you… pause to send',
+  paused: 'Paused while SAKI thinks or talks',
+  error: "Couldn't open the microphone",
+}
+
 function VoiceInputView() {
-  const { saki, recorder } = useApp()
+  const { saki, recorder, handsFree } = useApp()
   const available = saki.sttAvailable && recorder.supported
   const ptt = usePushToTalk({
     recorder,
@@ -186,9 +194,22 @@ function VoiceInputView() {
           : ptt.hint || (available ? 'Hold the button (or Space) while you speak, release to send.'
           : 'Voice input is unavailable in this browser or on the server.')}
       </p>
+      {available && (
+        <ToggleRow title="Hands-free" on={handsFree.enabled}
+                   meta={handsFree.enabled
+                     ? HANDS_FREE_STATUS[handsFree.state] ?? ''
+                     : 'Just talk: SAKI hears when you start and answers when you pause'}
+                   onToggle={() => handsFree.setEnabled(!handsFree.enabled)} />
+      )}
+      {handsFree.enabled && handsFree.error && <p className="muted" style={{ color: 'var(--bad)' }}>{handsFree.error}</p>}
       <p className="muted">
         Your recording is transcribed by Groq Whisper and then answered like a typed message.
-        The 🎤 in the message bar works the same way.
+        The 🎤 in the message bar works the same way; 👂 there switches hands-free on and off.
+      </p>
+      <p className="muted">
+        Hands-free keeps the microphone open (the browser shows it's in use) and pauses while
+        SAKI thinks or speaks, so she doesn't hear herself. Headphones work best. Turn it on in
+        one app only (dashboard <i>or</i> desktop), or both will answer.
       </p>
     </div>
   )
