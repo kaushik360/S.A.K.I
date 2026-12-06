@@ -113,12 +113,14 @@ function useDesktopMouse(glRef: React.MutableRefObject<WebGLRenderer | null>, on
         ctx.readPixels(px, py, 1, 1, ctx.RGBA, ctx.UNSIGNED_BYTE, pixel)
         alpha = pixel[3]
       }
-      const now = alpha > 24
+      // Buttons in the speech bubble (the Yes/No card) catch the mouse too.
+      const onButton = !!document.elementFromPoint(pending.x, pending.y)?.closest('.dm-clickable')
+      const now = alpha > 24 || onButton
       if (now !== hit) {
         hit = now
         bridge.setHit(hit)
-        document.body.style.cursor = hit ? 'grab' : ''
       }
+      document.body.style.cursor = onButton ? '' : hit ? 'grab' : ''
     }
 
     const onMove = (e: MouseEvent) => {
@@ -135,6 +137,7 @@ function useDesktopMouse(glRef: React.MutableRefObject<WebGLRenderer | null>, on
     }
     const onDown = (e: MouseEvent) => {
       if (e.button !== 0 || !hit) return
+      if ((e.target as Element | null)?.closest?.('.dm-clickable')) return   // a button, not her
       pressed = { x: e.clientX, y: e.clientY }
     }
     const onUp = (e: MouseEvent) => {
@@ -423,8 +426,22 @@ export default function DesktopApp() {
     }
     // If she speaks, the bubble stays until she's done (see below); with voice
     // off it stays long enough to read (a reminder longer: you may be looking away).
-    hideIn(Math.max(reply.proactive === 'reminder' ? 15000 : 5000, text.length * 70))
+    hideIn(Math.max(reply.proactive === 'reminder' || reply.proactive === 'briefing' ? 15000 : 5000, text.length * 70))
   }, [saki.messages, hideIn, play])
+
+  // You answered a Yes/No card: show how it went ("Deleted ...", "Okay, I won't.").
+  const answered = useRef(new Set<number>())
+  useEffect(() => {
+    for (const m of saki.messages) {
+      if (m.role !== 'confirm' || m.resumed || answered.current.has(m.id)) continue
+      if (m.status !== 'done' && m.status !== 'declined' && m.status !== 'expired') continue
+      answered.current.add(m.id)
+      if (m.result) {
+        setBubble({ text: m.result, kind: m.ok === false && m.status === 'done' ? 'error' : 'reply' })
+        hideIn(4000)
+      }
+    }
+  }, [saki.messages, hideIn])
 
   // While she speaks the reply, keep it; hide a few seconds after she stops.
   const wasSpeaking = useRef(false)
@@ -487,6 +504,10 @@ export default function DesktopApp() {
 
   const avatarScale = useAvatarScale()
   const shown: Bubble = chatOpen ? null : (bubble ?? (status ? { text: status, kind: 'status' } : null))
+  // A Yes/No card from the server (risky PC action, or a calendar change after
+  // reading mail/web): shown instead of the bubble until you answer.
+  const confirm = [...saki.messages].reverse()
+    .find(m => m.role === 'confirm' && !m.resumed && (m.status === 'pending' || m.status === 'sending'))
 
   // Same lighting as the dashboard with the VRM (60%: MToon washes out at full strength).
   const light = 0.6
@@ -495,7 +516,17 @@ export default function DesktopApp() {
       <style>{DESKTOP_CSS}</style>
 
       <div className="dm-top" style={{ height: BUBBLE_SPACE + Math.round(HEAD_GAP * avatarScale) }}>
-        {shown && (
+        {confirm && !chatOpen ? (
+          <div className="dm-bubble dm-confirm dm-clickable" key={confirm.id}>
+            <div className="dm-text">{confirm.text}</div>
+            <div className="dm-buttons">
+              <button disabled={confirm.status === 'sending'}
+                      onClick={() => confirm.actionId && saki.confirmAction(confirm.actionId, false)}>No</button>
+              <button className="dm-yes" disabled={confirm.status === 'sending'}
+                      onClick={() => confirm.actionId && saki.confirmAction(confirm.actionId, true)}>Yes</button>
+            </div>
+          </div>
+        ) : shown && (
           <div className={`dm-bubble dm-${shown.kind}`} key={shown.text}>
             <div className="dm-text">{shown.text}</div>
           </div>
@@ -578,6 +609,14 @@ const DESKTOP_CSS = `
 .dm-status .dm-text { font-size: 15px; letter-spacing: 1px; text-align: center; }
 .dm-error { background: rgba(255, 236, 236, 0.97); color: #8a1c1c; }
 .dm-error::after { border-top-color: rgba(255, 236, 236, 0.97); }
+.dm-clickable { pointer-events: auto; }
+.dm-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+.dm-buttons button {
+  border: 1px solid #c9c9d2; background: #fff; color: #1d1d22; border-radius: 9px;
+  padding: 4px 16px; font: inherit; font-weight: 600; cursor: pointer;
+}
+.dm-buttons button:disabled { opacity: 0.5; cursor: default; }
+.dm-buttons .dm-yes { background: #b47af5; border-color: #b47af5; color: #fff; }
 .dm-chat { width: 100%; pointer-events: auto; animation: dm-pop 0.15s ease-out; }
 .dm-chat input {
   width: 100%; border: 1px solid rgba(0, 0, 0, 0.15); outline: none;

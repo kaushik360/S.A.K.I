@@ -84,7 +84,7 @@ MESSAGE FORMAT
                                                 mood = the face she picked for this reply
                                                 (expressions.py; the tag is not in "text")
         {"type": "assistant_message", "reply_id": 4, "text": "Hey, reminder: drink water!",
-         "memories_used": 0, "proactive": "reminder" | "checkin", "spoken": false,
+         "memories_used": 0, "proactive": "reminder" | "checkin" | "briefing", "spoken": false,
          "reminder_id": "a1b2c3"}               SAKI on her own, pushed to EVERY open app
                                                 (no user message first). Reminders: when
                                                 due (reminders.py, data/reminders.json).
@@ -161,6 +161,9 @@ from devices import DeviceRegistry
 import reminders
 import web_lookup
 from web_lookup import WebLookupError
+import google_services
+from google_services import GoogleError
+import briefing
 from last_conversation import LastConversation, ago as resumed_ago
 from reminders import ReminderError, ReminderStore
 from proactive import CheckinPlanner, checkin_prompt
@@ -320,6 +323,9 @@ async def lifespan(app: FastAPI):
     app.state.lookup_tools = web_lookup.tool_specs() if Config.WEB_LOOKUP else None
     # Pick up where you left off (last_conversation.py): auto-saved chat.
     app.state.last_convo = LastConversation()
+    # Google Calendar (read + add/delete events) and Gmail (read-only) (google_services.py), and the morning briefing (briefing.py).
+    app.state.google_tools = google_services.tool_specs() if Config.GOOGLE else None
+    app.state.briefing_tools = briefing.tool_specs() if Config.BRIEFING else None
     app.state.clients = {}
     app.state.last_activity = time.monotonic()   # last user message or proactive line
     app.state.checkin_busy = False
@@ -512,7 +518,9 @@ async def chat_socket(ws: WebSocket):
             "lookup_followup": False,
             # resumed_untouched = the chat was picked up from last time and
             # nothing was said since (don't extract its memories again on close)
-            "resumed_untouched": False}
+            "resumed_untouched": False,
+            # google_followup = she read the calendar/mail last turn ("and tomorrow?")
+            "google_followup": False}
     session_id = uuid.uuid4().hex[:8]
     app.state.clients[session_id] = {"ws": ws, "conn": conn, "session": session,
                                      "remote": remote, "since": time.monotonic()}
@@ -592,6 +600,9 @@ def environment_info() -> dict:
         "vision": app.state.vision is not None,
         "pc_control": app.state.pc_tools is not None,
         "web_lookup": Config.WEB_LOOKUP_MODEL if Config.WEB_LOOKUP else "off",
+        "google": google_services.status(),
+        "briefing": ("on" + (f", weather: {Config.BRIEFING_CITY}" if Config.BRIEFING_CITY else ", no weather city")
+                     if Config.BRIEFING else "off"),
         "proactive": Config.PROACTIVE,
         "checkin_quiet_hours": f"{Config.CHECKIN_QUIET_START}-{Config.CHECKIN_QUIET_END}",
         "checkin_max_per_day": Config.CHECKIN_MAX_PER_DAY,
@@ -900,8 +911,14 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
             tools += app.state.reminder_tools
         if app.state.lookup_tools and (web_lookup.wants_lookup(text) or conn["lookup_followup"]):
             tools += app.state.lookup_tools
+        if (app.state.google_tools and google_services.connected()
+                and (google_services.wants_google(text) or conn["google_followup"])):
+            tools += app.state.google_tools
+        if app.state.briefing_tools and briefing.wants_briefing(text):
+            tools += app.state.briefing_tools
         conn["reminder_followup"] = False
         conn["lookup_followup"] = False
+        conn["google_followup"] = False
         tools = tools or None
         run_tool = make_tool_runner(conn, actions) if tools else None
         await send(ws, "status", state="thinking")
@@ -912,9 +929,10 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
         result = await asyncio.to_thread(session.chat, text, False, notes,
                                          camera_on or conn["live"], live_notes,
                                          tools, run_tool)
-        conn["acted_last_turn"] = any(not e.get("reminder") and not e.get("lookup") for e in actions)
+        conn["acted_last_turn"] = any(not e.get("reminder") and not e.get("untrusted") for e in actions)
         conn["reminder_followup"] = any(e.get("reminder") for e in actions)
         conn["lookup_followup"] = any(e.get("lookup") for e in actions)
+        conn["google_followup"] = any(e.get("google") for e in actions)
         # Show what she did (and Yes/No cards) before her reply.
         for entry in actions:
             if entry["kind"] == "confirm":
@@ -942,8 +960,11 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
                 start_speech(ws, conn, reply_id, result.reply)
             # Decided now (not when the job runs): after a camera turn, her
             # reply describes the image and must not become a memory.
-            start_background_extraction(ws, session, conn, text,
-                                        session.reply_for_memory(result.reply))
+            # Same after reading the calendar / mail / briefing: what's in there
+            # isn't the user telling SAKI about themselves.
+            for_memory = (PRIVATE_REPLY_PLACEHOLDER if any(e.get("private") for e in actions)
+                          else session.reply_for_memory(result.reply))
+            start_background_extraction(ws, session, conn, text, for_memory)
         else:
             log_event("warning", "chat", f"No reply from the AI: {result.error}")
             await send(ws, "error", message=result.error)
@@ -986,6 +1007,11 @@ def start_background_extraction(ws: WebSocket, session: SakiSession, conn: dict,
 MAX_PENDING_ACTIONS = 5
 
 
+# Stands in for her reply in memory extraction after she read the calendar,
+# mail or briefing (that's not the user telling her about themselves).
+PRIVATE_REPLY_PLACEHOLDER = "(SAKI answered from the user's calendar, email or briefing; her reply is not used for memories.)"
+
+
 def make_tool_runner(conn: dict, actions: list):
     """
     The function the chat model's tool calls go through, for ONE chat turn.
@@ -999,19 +1025,64 @@ def make_tool_runner(conn: dict, actions: list):
                 found = web_lookup.look_up(app.state.parts["ai_handler"].client, args)
             except WebLookupError as e:
                 log_event("warning", "web lookup", str(e))
-                actions.append({"kind": "done", "text": f"🔎 {e}", "ok": False, "lookup": True})
+                actions.append({"kind": "done", "text": f"🔎 {e}", "ok": False, "lookup": True, "untrusted": True})
                 return f"Lookup failed: {e}"
             log_event("info", "web lookup", f"Looked up: {found.question}")
             actions.append({"kind": "done", "text": f"🔎 Looked up: {found.question}", "ok": True,
-                            "lookup": True, "sources": found.sources})
+                            "lookup": True, "untrusted": True, "sources": found.sources})
             return web_lookup.result_for_model(found)
-        if name not in reminders.TOOL_NAMES and any(e.get("lookup") for e in actions):
-            # Web text came into this turn: no PC actions now (a web page must
-            # never be able to make SAKI act on the PC). The user can ask again.
-            actions.append({"kind": "done", "text": "Didn't act on the PC right after reading the web; ask me again.",
+        if name in google_services.WRITE_TOOL_NAMES:
+            # Add / delete a calendar event: done right away (deleted events stay
+            # in Google Calendar's Bin for 30 days). Only after email or web text
+            # came into this turn does it wait for the user's Yes: an email or a
+            # web page must never be able to change the calendar. Reading the
+            # calendar itself ("am I free at 6?") doesn't count.
+            try:
+                prepared = google_services.prepare(name, args)
+                if any(e.get("untrusted") and not e.get("calendar_read") for e in actions):
+                    summary = prepared["summary"]
+                    pending = conn["pending_actions"]
+                    while len(pending) >= MAX_PENDING_ACTIONS:
+                        pending.pop(next(iter(pending)))
+                    action_id = uuid.uuid4().hex[:8]
+                    pending[action_id] = (name, prepared, summary, time.monotonic())
+                    actions.append({"kind": "confirm", "id": action_id, "summary": summary,
+                                    "google": True, "private": True})
+                    return (f"Not done yet: a Yes/No card now asks the user \"{summary}\". "
+                            "Tell them to tap Yes if they want it. Don't say it's done.")
+                result = google_services.run_write(name, prepared)
+            except GoogleError as e:
+                log_event("warning", "google", f"{name}: {e}")
+                actions.append({"kind": "done", "text": f"📅 {e}", "ok": False, "google": True, "private": True})
+                return f"Couldn't do it: {e}"
+            log_event("info", "google", result)
+            actions.append({"kind": "done", "text": result, "ok": True, "google": True, "private": True})
+            return result
+        if name in google_services.TOOL_NAMES:
+            try:
+                result, card = google_services.run(name, args)
+            except GoogleError as e:
+                log_event("warning", "google", f"{name}: {e}")
+                actions.append({"kind": "done", "text": f"📅 {e}", "ok": False,
+                                "google": True, "untrusted": True, "private": True})
+                return f"Couldn't read it: {e}"
+            log_event("info", "google", card)
+            actions.append({"kind": "done", "text": card, "ok": True, "google": True, "untrusted": True,
+                            "private": True, "calendar_read": name == "calendar_events"})
+            return result
+        if name == briefing.TOOL_NAME:
+            data, sources = briefing.gather(app.state.parts["ai_handler"].client, app.state.reminders)
+            log_event("info", "briefing", "Gathered the briefing")
+            actions.append({"kind": "done", "text": "☀️ Gathered your briefing", "ok": True,
+                            "untrusted": True, "private": True, "sources": sources})
+            return briefing.result_for_model(data)
+        if name not in reminders.TOOL_NAMES and any(e.get("untrusted") for e in actions):
+            # Web / email text came into this turn: no PC actions now (a web page
+            # or an email must never be able to make SAKI act on the PC).
+            actions.append({"kind": "done", "text": "Didn't act on the PC right after reading the web or your mail; ask me again.",
                             "ok": False})
-            return ("Not done: PC actions aren't allowed in the same message as a web lookup. "
-                    "Tell the user to ask for it again in a new message.")
+            return ("Not done: PC actions aren't allowed in the same message as reading the web, "
+                    "calendar or email. Tell the user to ask for it again in a new message.")
         if name in reminders.TOOL_NAMES:
             try:
                 result = reminders.run(app.state.reminders, name, args)
@@ -1047,7 +1118,7 @@ def make_tool_runner(conn: dict, actions: list):
 
 
 async def handle_confirm(ws: WebSocket, conn: dict, action_id, approved: bool):
-    """The user tapped Yes or No on a risky action's card."""
+    """The user tapped Yes or No on a risky action's card (PC action or calendar change)."""
     entry = conn["pending_actions"].pop(action_id, None) if isinstance(action_id, str) else None
     if entry is None:
         await send(ws, "action_result", id=action_id, ok=False, status="expired",
@@ -1058,17 +1129,21 @@ async def handle_confirm(ws: WebSocket, conn: dict, action_id, approved: bool):
         await send(ws, "action_result", id=action_id, ok=False, status="expired",
                    text="That request expired. Ask SAKI again.")
         return
+    area = "google" if name in google_services.WRITE_TOOL_NAMES else "pc control"
     if not approved:
-        log_event("info", "pc control", f"Declined: {summary}")
+        log_event("info", area, f"Declined: {summary}")
         await send(ws, "action_result", id=action_id, ok=False, status="declined", text="Okay, I won't.")
         return
     try:
-        result = await asyncio.to_thread(pc_control.run, name, args)
+        if name in google_services.WRITE_TOOL_NAMES:      # args = google_services.prepare(...)
+            result = await asyncio.to_thread(google_services.run_write, name, args)
+        else:
+            result = await asyncio.to_thread(pc_control.run, name, args)
         ok = True
-        log_event("info", "pc control", f"{result} (confirmed by the user)")
-    except ActionError as e:
+        log_event("info", area, f"{result} (confirmed by the user)")
+    except (ActionError, GoogleError) as e:
         result, ok = str(e), False
-        log_event("warning", "pc control", f"{name}: {e}")
+        log_event("warning", area, f"{name}: {e}")
     await send(ws, "action_result", id=action_id, ok=ok, status="done", text=result)
 
 
@@ -1256,6 +1331,12 @@ async def maybe_check_in():
         known = sorted(await asyncio.to_thread(memory.list_all_memories),
                        key=lambda m: m.get("created_at", ""), reverse=True)[:8]
         prompt = checkin_prompt(kind, app.state.checkins.said_today())
+        # Morning: a short briefing of the day instead of a plain hello (briefing.py).
+        briefed = kind == "morning" and Config.BRIEFING
+        if briefed:
+            facts, _ = await asyncio.to_thread(briefing.gather, app.state.parts["ai_handler"].client,
+                                               app.state.reminders)
+            prompt = briefing.checkin_prompt(facts)
         reply = await asyncio.to_thread(app.state.parts["ai_handler"].get_response, prompt,
                                         None, known)
         mood = getattr(reply, "mood", None)
@@ -1267,7 +1348,7 @@ async def maybe_check_in():
         # The user may have started talking while the model was writing.
         if any(c["conn"]["busy"] for c in app.state.clients.values()):
             return
-        if await say_proactively(reply, "checkin", mood=mood):
+        if await say_proactively(reply, "briefing" if briefed else "checkin", mood=mood):
             await asyncio.to_thread(app.state.checkins.record, kind, reply)
             log_event("info", "check-in", f"SAKI checked in ({kind})")
     except Exception as e:

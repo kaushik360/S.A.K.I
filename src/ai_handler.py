@@ -6,13 +6,17 @@ It sends your messages to the AI and brings back responses.
 """
 
 import json
+import threading
 from datetime import datetime
 
 from groq import Groq
 from config import Config
+import groq_fallback
 from reminders import TOOL_NAMES as REMINDER_TOOL_NAMES
 from expressions import MOOD_PROMPT, to_reply
 from web_lookup import LOOKUP_PROMPT, TOOL_NAME as LOOKUP_TOOL_NAME
+from google_services import GOOGLE_PROMPT, TOOL_NAMES as GOOGLE_TOOL_NAMES
+from briefing import BRIEFING_PROMPT, TOOL_NAME as BRIEFING_TOOL_NAME
 
 # PC control: how many rounds of actions one message may trigger
 # ("open notepad and youtube" = 2 actions, possibly in 2 rounds).
@@ -75,6 +79,7 @@ class AIHandler:
         
         # Store the model name we're using
         self.model = Config.MODEL_NAME
+        self._errors = threading.local()     # per thread: sessions share no state here
         
         # Store SAKI's personality instructions
         self.system_prompt = Config.SYSTEM_PROMPT
@@ -109,6 +114,7 @@ class AIHandler:
             the mood tag she starts with is taken off and kept in .mood
             ("happy", "sad", ... or None), for her face (see expressions.py).
         """
+        self._errors.text = None
         
         # Build system prompt with optional memory context
         system_content = self.system_prompt + "\n\n" + MOOD_PROMPT
@@ -122,12 +128,16 @@ class AIHandler:
 
         if tools and run_tool:
             names = {t["function"]["name"] for t in tools}
-            if names - REMINDER_TOOL_NAMES - {LOOKUP_TOOL_NAME}:
+            if names - REMINDER_TOOL_NAMES - GOOGLE_TOOL_NAMES - {LOOKUP_TOOL_NAME, BRIEFING_TOOL_NAME}:
                 system_content += "\n\n" + TOOLS_PROMPT
             if names & REMINDER_TOOL_NAMES:
                 system_content += "\n\n" + REMINDERS_PROMPT
             if LOOKUP_TOOL_NAME in names:
                 system_content += "\n\n" + LOOKUP_PROMPT
+            if names & GOOGLE_TOOL_NAMES:
+                system_content += "\n\n" + GOOGLE_PROMPT
+            if BRIEFING_TOOL_NAME in names:
+                system_content += "\n\n" + BRIEFING_PROMPT
 
         # Things she said on her own a few minutes ago (reminders, check-ins).
         # Only here, never in the history, so they are not saved as memories.
@@ -202,7 +212,7 @@ class AIHandler:
                 }
                 if tools and run_tool:
                     request["tools"] = tools
-                response = self.client.chat.completions.create(**request)
+                response = groq_fallback.create(self.client, **request)
                 message = response.choices[0].message
                 calls = (message.tool_calls or []) if "tools" in request else []
                 if round_number == MAX_TOOL_ROUNDS:
@@ -233,9 +243,15 @@ class AIHandler:
                     messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
 
         except Exception as e:
-            # If something goes wrong, print error and return None
+            # If something goes wrong, print error and return None;
+            # last_error() says why, in words for the user.
             print(f"❌ Error communicating with AI: {str(e)}")
+            self._errors.text = groq_fallback.friendly(e)
             return None
+
+    def last_error(self):
+        """Why the last get_response() in this thread returned None (None if it didn't fail)."""
+        return getattr(self._errors, "text", None)
     
     def test_connection(self):
         """

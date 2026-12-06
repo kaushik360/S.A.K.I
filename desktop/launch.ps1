@@ -62,5 +62,15 @@ while (-not ((Test-Up $backendUrl) -and (Test-Up $frontendUrl))) {
 $electron = Join-Path $root 'desktop\node_modules\electron\dist\electron.exe'
 Start-Process $electron -ArgumentList "`"$root\desktop`"" -Wait
 
+# If she was already open (or the old window was still closing), that Electron
+# exited at once: keep the backend running until the SAKI that IS open quits,
+# instead of taking her brain away right now.
+function Test-SakiOpen {
+    $mine = Get-CimInstance Win32_Process -Filter "Name = 'electron.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine -like "*$root\desktop*" -and $_.CommandLine -notlike '*--type=*' }
+    return [bool]$mine
+}
+while (Test-SakiOpen) { Start-Sleep -Seconds 2 }
+
 # She was quit: stop what this launcher started (whole process trees: cmd -> npm -> node).
 foreach ($p in $started) { & taskkill /T /F /PID $p.Id 2>$null | Out-Null }

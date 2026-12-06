@@ -9,6 +9,8 @@ from conversation_manager import ConversationManager
 from memory_manager import MemoryManager
 import reminders
 import web_lookup
+import google_services
+import briefing
 from last_conversation import LastConversation, ago
 import sys
 import signal
@@ -91,8 +93,46 @@ def main():
         use_lookup = Config.WEB_LOOKUP and (web_lookup.wants_lookup(user_input) or state['lookup_followup'])
         state['lookup_followup'] = False
         tools = (reminders.tool_specs() if use_reminders else []) + (web_lookup.tool_specs() if use_lookup else [])
+        # Calendar + mail (google_services.py, once connected) and the morning briefing (briefing.py).
+        if Config.GOOGLE and google_services.connected() and google_services.wants_google(user_input):
+            tools += google_services.tool_specs()
+        if Config.BRIEFING and briefing.wants_briefing(user_input):
+            tools += briefing.tool_specs()
+        private = []     # read the calendar / mail / briefing: not used for memories
 
         def run_tool(name, args):
+            if name in google_services.WRITE_TOOL_NAMES:
+                # Add / delete a calendar event: right away, but ask (y/n) after
+                # reading mail / the briefing / the web in this turn (email text
+                # must never be able to change the calendar).
+                read_outside = any(n not in ("calendar_events",) and n not in google_services.WRITE_TOOL_NAMES
+                                   for n in private) or state['lookup_followup']
+                private.append(name)
+                try:
+                    prepared = google_services.prepare(name, args)
+                    if read_outside and input(f"\n⚠️  {prepared['summary']} (y/n): ").strip().lower() != 'y':
+                        print("📅 Okay, not changed.")
+                        return "The user said no: nothing was changed."
+                    result = google_services.run_write(name, prepared)
+                except google_services.GoogleError as e:
+                    print(f"📅 {e}")
+                    return f"Couldn't do it: {e}"
+                print(result)
+                return result
+            if name in google_services.TOOL_NAMES:
+                private.append(name)
+                try:
+                    result, card = google_services.run(name, args)
+                except google_services.GoogleError as e:
+                    print(f"📅 {e}")
+                    return f"Couldn't read it: {e}"
+                print(card)
+                return result
+            if name == briefing.TOOL_NAME:
+                private.append(name)
+                data, _ = briefing.gather(ai_handler.client, reminder_store)
+                print("☀️ Gathered your briefing")
+                return briefing.result_for_model(data)
             if name == web_lookup.TOOL_NAME:
                 try:
                     found = web_lookup.look_up(ai_handler.client, args)
@@ -132,7 +172,10 @@ def main():
         if state['voice_enabled'] and voice_handler:
             voice_handler.speak(ai_response)
 
-        memory_manager.extract_and_store(user_input, ai_response)
+        # After reading the calendar / mail / briefing, her reply isn't about the
+        # user themselves: only their own words count for memories.
+        memory_manager.extract_and_store(
+            user_input, "(SAKI answered from the user's calendar, email or briefing.)" if private else ai_response)
 
         state['conversation_history'].append({"role": "user",      "content": user_input})
         state['conversation_history'].append({"role": "assistant", "content": ai_response})

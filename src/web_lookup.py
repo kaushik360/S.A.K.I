@@ -24,6 +24,7 @@ from typing import Dict, List
 from urllib.parse import urlparse
 
 from config import Config
+import groq_fallback
 
 TOOL_NAME = "look_up_online"
 
@@ -138,7 +139,8 @@ def look_up(client, args) -> Lookup:
     question = _clean_question(args)
     prompt = _SEARCHER_PROMPT.format(today=datetime.now().strftime("%A, %d %B %Y"), question=question)
     try:
-        response = client.chat.completions.create(
+        response = groq_fallback.create(
+            client,
             model=Config.WEB_LOOKUP_MODEL,
             messages=[{"role": "user", "content": prompt}],
             tools=[{"type": "browser_search"}],
@@ -149,8 +151,8 @@ def look_up(client, args) -> Lookup:
         )
     except Exception as e:
         text = str(e)
-        if "rate_limit" in text or "429" in text:
-            raise WebLookupError("Web lookup is busy (Groq's rate limit), try again in a minute")
+        if groq_fallback.is_rate_limit(e):
+            raise WebLookupError("Web lookup is unavailable: " + groq_fallback.friendly(e))
         raise WebLookupError(f"Web lookup failed: {text[:160]}")
     message = response.choices[0].message
     text = _CITATIONS.sub("", message.content or "")

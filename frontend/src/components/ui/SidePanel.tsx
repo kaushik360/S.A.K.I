@@ -81,7 +81,8 @@ function ChatView() {
             <div key={m.id} className="bubble bubble-assistant md" data-proactive={m.proactive}>
               {/* She said this on her own: a due reminder or a check-in */}
               {m.proactive && (
-                <div className="proactive-tag">{m.proactive === 'reminder' ? '⏰ Reminder' : '💬 SAKI started a chat'}</div>
+                <div className="proactive-tag">{m.proactive === 'reminder' ? '⏰ Reminder'
+                  : m.proactive === 'briefing' ? '☀️ Morning briefing' : '💬 SAKI started a chat'}</div>
               )}
               <Markdown remarkPlugins={[remarkGfm]} components={{
                 a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
@@ -91,7 +92,7 @@ function ChatView() {
           : m.role === 'action' ? (
             /* Something SAKI did on the PC, a reminder, or a web lookup (with its sources) */
             <div key={m.id} className="bubble bubble-action" data-ok={m.ok}>
-              {m.ok ? (/^[⏰🔎]/u.test(m.text) ? '' : '⚙️') : '⚠️'} {m.text}
+              {m.ok ? (/^[⏰🔎☀📅✉]/u.test(m.text) ? '' : '⚙️') : '⚠️'} {m.text}
               {m.sources && (
                 <ul className="action-sources">
                   {m.sources.filter(s => /^https?:\/\//.test(s.url)).map(s => (
@@ -176,6 +177,13 @@ function VoiceOutputView() {
 }
 
 /* ---------------- Voice Input ---------------- */
+const GOOGLE_STATUS: Record<string, string> = {
+  connected: 'Connected',
+  not_connected: 'Not connected: run python src\\google_services.py connect',
+  no_client: 'Not set up: see docs/GOOGLE_SETUP.md',
+  off: 'Off',
+}
+
 const HANDS_FREE_STATUS: Record<string, string> = {
   starting: 'Opening the microphone…',
   listening: 'Listening: just talk',
@@ -447,6 +455,13 @@ function EnvironmentView() {
             ['PC control', env.pc_control ? 'On (apps, tabs, volume, power)' : 'Off', env.pc_control ? 'c-ok' : 'c-bad'],
             ['Asks first for', 'Closing apps, sleep, restart, shut down'],
           ]} />
+          {env.google && (<>
+            <div className="muted">Google &amp; morning briefing</div>
+            <InfoBox items={[
+              ['Calendar + Gmail', GOOGLE_STATUS[env.google] ?? env.google, env.google === 'connected' ? 'c-ok' : undefined],
+              ['Morning briefing', env.briefing ?? 'off'],
+            ]} />
+          </>)}
           <div className="muted">API keys (.env): values are never shown</div>
           <InfoBox items={Object.entries(env.keys).map(([name, set]) =>
             [name, set ? 'Set' : 'Missing', set ? 'c-ok' : 'c-bad'] as InfoItem)} />

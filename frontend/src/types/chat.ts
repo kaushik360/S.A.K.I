@@ -83,6 +83,8 @@ export interface EnvironmentInfo {
   proactive?: boolean             // check-ins on (PROACTIVE in .env)
   checkin_quiet_hours?: string    // e.g. "23-8"
   checkin_max_per_day?: number
+  google?: 'off' | 'no_client' | 'not_connected' | 'connected'   // Calendar + Gmail (google_services.py)
+  briefing?: string
   voice_id_set: boolean
   voice_max_chars: number
   keys: Record<string, boolean>
@@ -158,7 +160,7 @@ export type ClientMessage =
   | { type: 'get_environment' }
 
 /** Why SAKI spoke without being asked. */
-export type Proactive = 'reminder' | 'checkin'
+export type Proactive = 'reminder' | 'checkin' | 'briefing'
 
 /** A page SAKI's web lookup used. */
 export interface WebSource { title: string; url: string; site: string }

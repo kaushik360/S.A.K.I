@@ -150,7 +150,7 @@ class SakiSession:
         if not reply or not reply.strip():
             return ChatResult(
                 reply=None,
-                error="SAKI couldn't produce a reply. Please try again.",
+                error=self.ai.last_error() or "SAKI couldn't produce a reply. Please try again.",
                 memories_used=memories,
             )
 

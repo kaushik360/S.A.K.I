@@ -5,6 +5,7 @@ Uses AI-assisted extraction via Groq API
 
 from groq import Groq
 from config import Config
+import groq_fallback
 import json
 import re
 
@@ -114,7 +115,8 @@ Extract memories:"""
             # Call Groq API for extraction
             # Try with reasoning_effort parameter (for reasoning models)
             try:
-                response = self.client.chat.completions.create(
+                response = groq_fallback.create(
+                    self.client,
                     model=self.model,
                     messages=[
                         {"role": "system", "content": "You are a memory extraction assistant."},
@@ -126,7 +128,8 @@ Extract memories:"""
                 )
             except TypeError:
                 # Fallback: SDK doesn't support reasoning_effort, use extra_body instead
-                response = self.client.chat.completions.create(
+                response = groq_fallback.create(
+                    self.client,
                     model=self.model,
                     messages=[
                         {"role": "system", "content": "You are a memory extraction assistant."},

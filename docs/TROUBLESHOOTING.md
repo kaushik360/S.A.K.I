@@ -52,7 +52,7 @@ Get-Process -Id (Get-NetTCPConnection -LocalPort 5173).OwningProcess
 | SAKI talks for minutes | `VOICE_MAX_CHARS=0` means unlimited; set e.g. `VOICE_MAX_CHARS=600` in `.env` |
 | Mic button does nothing / "Microphone access is blocked" | Allow the microphone from the icon in the address bar. The Claude desktop browser pane blocks microphones: use Chrome or Edge |
 | "No speech detected (too quiet)" | Hold the button while speaking, closer to the mic |
-| "Rate limit reached" | Groq's free tier limit; wait a minute |
+| "Rate limit reached" / "Groq's free daily limit ... is used up" | Groq's free limits are per model. SAKI switches to `FALLBACK_MODELS` (default `openai/gpt-oss-120b`) by herself; this message means that one is out too. Wait the time it says (daily limits reset over 24 h) |
 
 ## The 3D model
 

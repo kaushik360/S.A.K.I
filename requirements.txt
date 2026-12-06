@@ -18,6 +18,10 @@ pywin32==311
 pycaw==20251023
 comtypes==1.4.14
 
+# Google Calendar + Gmail, read-only (src/google_services.py): sign-in flow + REST
+google-auth==2.53.0
+google-auth-oauthlib==1.5.0
+
 # API server (bridge to the React frontend)
 fastapi==0.136.1
 uvicorn==0.44.0

@@ -24,6 +24,11 @@ class Config:
     # AI Model Configuration
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     MODEL_NAME = "openai/gpt-oss-20b"  # GPT-OSS 20B model (2026 current)
+    # Groq's free limits are per model (gpt-oss-20b: 200k tokens a day). When a
+    # model's limit is used up, SAKI moves to these (src/groq_fallback.py).
+    # Comma-separated; empty = no fallback. gpt-oss-120b has the same features
+    # (tools, browser search) and its own allowance.
+    FALLBACK_MODELS = [m.strip() for m in os.getenv("FALLBACK_MODELS", "openai/gpt-oss-120b").split(",") if m.strip()]
     
     # Token budgets for reasoning model (gpt-oss-20b uses reasoning tokens)
     CHAT_MAX_TOKENS = 2000
@@ -95,6 +100,17 @@ class Config:
     # it's older than RESUME_MAX_HOURS. RESUME_CONVERSATION=off = always fresh.
     RESUME_CONVERSATION = os.getenv("RESUME_CONVERSATION", "on").strip().lower() not in ("off", "false", "0", "no")
     RESUME_MAX_HOURS = 24
+
+    # Google Calendar + Gmail, read-only (src/google_services.py, setup in
+    # docs/GOOGLE_SETUP.md). Only used once connected; GOOGLE=off = never.
+    GOOGLE = os.getenv("GOOGLE", "on").strip().lower() not in ("off", "false", "0", "no")
+
+    # Morning briefing (src/briefing.py): weather + news (one web lookup),
+    # today's reminders, calendar and unread mail. Said by her morning check-in
+    # and when you ask ("good morning", "what's my day?"). BRIEFING=off = never.
+    BRIEFING = os.getenv("BRIEFING", "on").strip().lower() not in ("off", "false", "0", "no")
+    BRIEFING_CITY = os.getenv("BRIEFING_CITY", "").strip()        # for the weather; empty = no weather
+    BRIEFING_NEWS = os.getenv("BRIEFING_NEWS", "India").strip()   # whose headlines; empty = no news
 
     # Desktop app: SAKI comments now and then on the app you switch to
     # (opt-in in her menu; only the window title and app name are sent).
