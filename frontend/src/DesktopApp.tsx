@@ -217,7 +217,7 @@ const GAZE_REST = { x: 0, y: 0.6 }
 type Bubble = { text: string; kind: 'reply' | 'status' | 'error' } | null
 
 export default function DesktopApp() {
-  const saki = useSakiSocket()
+  const saki = useSakiSocket('desktop')
   const recorder = useVoiceRecorder()
   const glRef = useRef<WebGLRenderer | null>(null)
 
@@ -384,12 +384,13 @@ export default function DesktopApp() {
     replyShownAt.current = Date.now()
     if (reply.role === 'assistant') {
       if (askedDance) play('dance')
+      else if (reply.proactive) play('bounce')     // a reminder / check-in: get your attention
       else if (LAUGH.test(reply.text)) play('laugh')
       else if (CHEER.test(reply.text)) play('bounce')
     }
     // If she speaks, the bubble stays until she's done (see below); with voice
-    // off it stays long enough to read.
-    hideIn(Math.max(5000, text.length * 70))
+    // off it stays long enough to read (a reminder longer: you may be looking away).
+    hideIn(Math.max(reply.proactive === 'reminder' ? 15000 : 5000, text.length * 70))
   }, [saki.messages, hideIn, play])
 
   // While she speaks the reply, keep it; hide a few seconds after she stops.

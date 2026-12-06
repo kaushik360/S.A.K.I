@@ -49,6 +49,8 @@ MESSAGE FORMAT
                                                 assistant_message). Not added to history
                                                 or memory; at most one per
                                                 Config.COMMENT_MIN_SECONDS
+        {"type": "hello", "client": "desktop"}  which app this is ("dashboard" | "desktop");
+                                                decides who speaks a reminder out loud
         {"type": "set_voice", "enabled": true}  turn spoken replies on/off
         {"type": "stop_speech"}                 stop the current spoken reply
         {"type": "clear"}                       start a fresh conversation
@@ -75,6 +77,18 @@ MESSAGE FORMAT
         {"type": "action_result", "id": "ab12", "text": "...", "ok": true, "status": "done" | "declined" | "expired"}
         {"type": "transcript", "text": "what you said"}
         {"type": "assistant_message", "reply_id": 3, "text": "...", "memories_used": 2}
+        {"type": "assistant_message", "reply_id": 4, "text": "Hey, reminder: drink water!",
+         "memories_used": 0, "proactive": "reminder" | "checkin", "spoken": false,
+         "reminder_id": "a1b2c3"}               SAKI on her own, pushed to EVERY open app
+                                                (no user message first). Reminders: when
+                                                due (reminders.py, data/reminders.json).
+                                                Check-ins: rare, see proactive.py.
+                                                spoken = this app gets audio_chunks for it
+                                                (only one app speaks it); otherwise don't
+                                                interrupt audio that's playing. Not stored
+                                                in history or memory. Reminders are made,
+                                                listed, cancelled and snoozed by chatting
+                                                (tool calls -> "action" messages)
         {"type": "audio_chunk", "reply_id": 3, "index": 0,
          "mime": "audio/mpeg", "data": "<base64 mp3>"}
         {"type": "audio_end", "reply_id": 3}    no more audio for this reply
@@ -112,6 +126,7 @@ for _stream in (sys.stdout, sys.stderr):
 import asyncio
 import base64
 import json
+import re
 import socket
 import subprocess
 import time
@@ -133,6 +148,9 @@ import pc_control
 from pc_control import ActionError
 from voice_service import SpeechToText, TextToSpeech, prepare_speech
 from devices import DeviceRegistry
+import reminders
+from reminders import ReminderError, ReminderStore
+from proactive import CheckinPlanner, checkin_prompt
 
 
 # ---------------------------------------------------------------------- #
@@ -279,6 +297,16 @@ async def lifespan(app: FastAPI):
     # Background jobs still running (see run_in_background).
     app.state.bg_tasks = set()
     app.state.connections = 0
+    # Proactive SAKI: reminders (reminders.py) and check-ins (proactive.py).
+    # clients = every open, authenticated connection (session_id -> dict),
+    # so a due reminder can be pushed to all of them.
+    app.state.reminders = ReminderStore()
+    app.state.checkins = CheckinPlanner()
+    app.state.reminder_tools = reminders.tool_specs()
+    app.state.clients = {}
+    app.state.last_activity = time.monotonic()   # last user message or proactive line
+    app.state.checkin_busy = False
+    scheduler = asyncio.create_task(proactive_loop())
     print(f"\n🤖 SAKI API Server Started on http://{HOST}:{PORT}")
     print(f"   WebSocket: ws://{HOST}:{PORT}/ws   (phone door, paired devices only: {HOST}:{REMOTE_PORT})")
     if remote_url():
@@ -286,9 +314,12 @@ async def lifespan(app: FastAPI):
     print(f"   Voice output: {'on' if app.state.tts else 'off'} | "
           f"Voice input: {'on' if app.state.stt else 'off'} | "
           f"Vision: {'on' if app.state.vision else 'off'} | "
-          f"PC control: {'on' if app.state.pc_tools else 'off'}\n")
+          f"PC control: {'on' if app.state.pc_tools else 'off'} | "
+          f"Check-ins: {'on' if Config.PROACTIVE else 'off'}\n")
 
     yield
+
+    scheduler.cancel()
 
     # On shutdown (Ctrl+C), let running jobs finish so no memory is lost.
     pending = list(app.state.bg_tasks)
@@ -335,14 +366,15 @@ async def send(ws: WebSocket, msg_type: str, **data):
     await ws.send_json({"type": msg_type, **data})
 
 
-async def safe_send(ws: WebSocket, conn: dict, msg_type: str, **data):
-    """send() for background jobs: the tab may have closed in the meantime."""
+async def safe_send(ws: WebSocket, conn: dict, msg_type: str, **data) -> bool:
+    """send() for background jobs: the tab may have closed in the meantime. True = sent."""
     if not conn["open"]:
-        return
+        return False
     try:
         await send(ws, msg_type, **data)
+        return True
     except Exception:
-        pass
+        return False
 
 
 def run_in_background(coro):
@@ -454,16 +486,23 @@ async def chat_socket(ws: WebSocket):
     conn = {"open": True, "voice": False, "reply_id": 0, "speaking_id": None, "frame": None,
             "live": False, "live_notes": None, "live_busy": False, "live_last": 0.0,
             "pending_actions": {}, "acted_last_turn": False,
-            "comment_busy": False, "comment_last": 0.0}
+            "comment_busy": False, "comment_last": 0.0,
+            # busy = a chat turn is running; client = "dashboard" | "desktop"
+            # (from the hello message; decides who speaks a reminder);
+            # reminder_followup = next turn gets the reminder tools ("snooze it")
+            "busy": False, "client": "dashboard", "reminder_followup": False}
     session_id = uuid.uuid4().hex[:8]
+    app.state.clients[session_id] = {"ws": ws, "conn": conn, "session": session,
+                                     "remote": remote, "since": time.monotonic()}
     app.state.connections += 1
     print(f"🔌 Client connected   [{session_id}] ({app.state.connections} open)")
-    await send(ws, "connected", session_id=session_id, local=not remote,
-               voice_available=app.state.tts is not None,
-               stt_available=app.state.stt is not None,
-               vision_available=app.state.vision is not None)
-
     try:
+        # Inside the try: a tab that closes right away must still be removed
+        # from app.state.clients (finally), or reminders would go to a dead socket.
+        await send(ws, "connected", session_id=session_id, local=not remote,
+                   voice_available=app.state.tts is not None,
+                   stt_available=app.state.stt is not None,
+                   vision_available=app.state.vision is not None)
         while True:
             message = await ws.receive()
             if message["type"] == "websocket.disconnect":
@@ -489,6 +528,7 @@ async def chat_socket(ws: WebSocket):
     finally:
         conn["open"] = False
         conn["speaking_id"] = None
+        app.state.clients.pop(session_id, None)
         if device:
             app.state.remote_sockets.get(device["id"], set()).discard(ws)
         app.state.connections -= 1
@@ -528,6 +568,9 @@ def environment_info() -> dict:
         "voice_input": app.state.stt is not None,
         "vision": app.state.vision is not None,
         "pc_control": app.state.pc_tools is not None,
+        "proactive": Config.PROACTIVE,
+        "checkin_quiet_hours": f"{Config.CHECKIN_QUIET_START}-{Config.CHECKIN_QUIET_END}",
+        "checkin_max_per_day": Config.CHECKIN_MAX_PER_DAY,
         "server": f"http://{HOST}:{PORT}",
         "allowed_origins": ALLOWED_ORIGINS,
         "python": sys.version.split()[0],
@@ -553,6 +596,11 @@ async def handle_message(ws: WebSocket, session: SakiSession, conn: dict, msg: d
 
     if msg_type == "ping":
         await send(ws, "pong")
+
+    elif msg_type == "hello":
+        # Which app this is; only used to pick who speaks a reminder out loud.
+        if msg.get("client") in ("dashboard", "desktop"):
+            conn["client"] = msg["client"]
 
     elif msg_type == "clear":
         conn["speaking_id"] = None
@@ -782,17 +830,26 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
     frame = (image bytes, mime type, look pressed) or None.
     """
     conn["speaking_id"] = None  # a new question interrupts the previous spoken reply
+    conn["busy"] = True
+    app.state.last_activity = time.monotonic()
     try:
+        await asyncio.to_thread(app.state.checkins.note_user_activity)
         notes = await look_if_wanted(ws, text, frame)
         camera_on = frame is not None and app.state.vision is not None
         del frame  # the image isn't needed any more: don't keep it in memory
         live_notes = conn["live_notes"] if conn["live"] else None
         actions: list = []     # what SAKI did / wants to do on the PC this turn
-        # Tools only when the message sounds like a PC request, or right after
-        # an action ("and louder", "close it too"): keeps ordinary chat small.
-        use_tools = bool(app.state.pc_tools) and (pc_control.wants_pc_action(text) or conn["acted_last_turn"])
-        tools = app.state.pc_tools if use_tools else None
-        run_tool = make_tool_runner(conn, actions) if use_tools else None
+        # Tools only when the message sounds like a PC / reminder request, or
+        # right after an action / reminder ("and louder", "snooze it"): the
+        # tool lists cost tokens against Groq's per-minute limit.
+        tools = []
+        if app.state.pc_tools and (pc_control.wants_pc_action(text) or conn["acted_last_turn"]):
+            tools += app.state.pc_tools
+        if reminders.wants_reminder(text) or conn["reminder_followup"]:
+            tools += app.state.reminder_tools
+        conn["reminder_followup"] = False
+        tools = tools or None
+        run_tool = make_tool_runner(conn, actions) if tools else None
         await send(ws, "status", state="thinking")
         # session.chat is ordinary (blocking) code that waits on Groq
         # for seconds. to_thread runs it on a helper thread so the
@@ -801,7 +858,8 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
         result = await asyncio.to_thread(session.chat, text, False, notes,
                                          camera_on or conn["live"], live_notes,
                                          tools, run_tool)
-        conn["acted_last_turn"] = bool(actions)
+        conn["acted_last_turn"] = any(not e.get("reminder") for e in actions)
+        conn["reminder_followup"] = any(e.get("reminder") for e in actions)
         # Show what she did (and Yes/No cards) before her reply.
         for entry in actions:
             if entry["kind"] == "confirm":
@@ -831,6 +889,8 @@ async def run_chat_turn(ws: WebSocket, session: SakiSession, conn: dict, text: s
             log_event("warning", "chat", f"No reply from the AI: {result.error}")
             await send(ws, "error", message=result.error)
     finally:
+        conn["busy"] = False
+        app.state.last_activity = time.monotonic()
         await send(ws, "status", state="idle")
 
 
@@ -875,6 +935,18 @@ def make_tool_runner(conn: dict, actions: list):
     Every action is recorded in `actions` (shown in the chat) and in the logs.
     """
     def run_tool(name: str, args) -> str:
+        if name in reminders.TOOL_NAMES:
+            try:
+                result = reminders.run(app.state.reminders, name, args)
+            except ReminderError as e:
+                log_event("warning", "reminders", f"{name}: {e}")
+                actions.append({"kind": "done", "text": str(e), "ok": False, "reminder": True})
+                return f"Couldn't do it: {e}"
+            log_event("info", "reminders", result)
+            # The id is for the model (to cancel/snooze); the chat shows the rest.
+            shown = re.sub(r"\s*\[(id )?[0-9a-f]{6}\]", "", result)
+            actions.append({"kind": "done", "text": "⏰ " + shown, "ok": True, "reminder": True})
+            return result
         try:
             if pc_control.is_risky(name):
                 summary = pc_control.preview(name, args)
@@ -1015,6 +1087,7 @@ def start_window_comment(ws: WebSocket, conn: dict, app_name, title) -> None:
         reply = (reply or "").strip()
         if not reply or reply.strip("-. ") == "" or conn["speaking_id"] is not None:
             return   # nothing to say, or she's already talking
+        app.state.last_activity = time.monotonic()   # she just spoke: no check-in right after
         conn["reply_id"] += 1
         reply_id = conn["reply_id"]
         await safe_send(ws, conn, "assistant_message", reply_id=reply_id, text=reply, memories_used=0)
@@ -1022,6 +1095,119 @@ def start_window_comment(ws: WebSocket, conn: dict, app_name, title) -> None:
             start_speech(ws, conn, reply_id, reply)
 
     run_in_background(run())
+
+
+# ---------------------------------------------------------------------- #
+# Proactive SAKI: reminders and check-ins (reminders.py, proactive.py)
+# ---------------------------------------------------------------------- #
+
+# Who speaks a proactive line out loud, when several apps are open: only ONE
+# of them (otherwise the desktop app and the dashboard talk over each other).
+SPEAKER_ORDER = {"desktop": 0, "dashboard": 1}
+
+
+def pick_speaker(clients: list) -> dict | None:
+    """The connection that says it out loud: voice on, not talking already; desktop first, phones last."""
+    if app.state.tts is None:
+        return None
+    able = [c for c in clients if c["conn"]["voice"] and c["conn"]["speaking_id"] is None]
+    return min(able, key=lambda c: (c["remote"], SPEAKER_ORDER.get(c["conn"]["client"], 2)), default=None)
+
+
+async def say_proactively(text: str, kind: str, **extra) -> bool:
+    """
+    SAKI says something on her own, to every open app (dashboard, desktop,
+    phone): an assistant_message with "proactive": kind. One of them speaks it.
+    The line is NOT added to the conversation history or memories; each
+    session only keeps it as context for the next replies.
+    """
+    clients = list(app.state.clients.values())
+    if not clients:
+        return False
+    speaker = pick_speaker(clients)
+    delivered = 0
+    for c in clients:
+        ws, conn = c["ws"], c["conn"]
+        conn["reply_id"] += 1
+        reply_id = conn["reply_id"]
+        if not await safe_send(ws, conn, "assistant_message", reply_id=reply_id, text=text,
+                               memories_used=0, proactive=kind, spoken=c is speaker, **extra):
+            continue
+        delivered += 1
+        c["session"].add_proactive_line(text)
+        if kind == "reminder":
+            conn["reminder_followup"] = True    # "snooze it" gets the reminder tools
+        if c is speaker:
+            start_speech(ws, conn, reply_id, text)
+    if delivered:
+        app.state.last_activity = time.monotonic()
+    return delivered > 0
+
+
+async def fire_due_reminders():
+    """Say every reminder that is due. Only while an app is open: otherwise they wait."""
+    if not app.state.clients:
+        return
+    due = await asyncio.to_thread(app.state.reminders.claim_due)
+    for r in due:
+        text = reminders.announcement(r)
+        log_event("info", "reminders", f"Reminder said: {r['text']}")
+        if not await say_proactively(text, "reminder", reminder_id=r["id"]):
+            # Everyone left in the meantime: put it back for later.
+            await asyncio.to_thread(app.state.reminders.snooze, r["id"], 0)
+
+
+async def maybe_check_in():
+    """A check-in, if proactive.py says it's time (rare: see its rules)."""
+    clients = list(app.state.clients.values())
+    if not clients or app.state.checkin_busy:
+        return
+    if any(c["conn"]["busy"] or c["conn"]["speaking_id"] is not None for c in clients):
+        return   # mid-conversation: not now
+    now = time.monotonic()
+    kind = app.state.checkins.due(datetime.now(), now - app.state.last_activity,
+                                  now - min(c["since"] for c in clients))
+    if kind is None:
+        return
+    app.state.checkin_busy = True
+    try:
+        # What she knows about the user (newest first): lets her follow up on
+        # an exam or event they mentioned. Read-only, so no memory_lock needed.
+        memory = app.state.parts["memory_manager"]
+        known = sorted(await asyncio.to_thread(memory.list_all_memories),
+                       key=lambda m: m.get("created_at", ""), reverse=True)[:8]
+        prompt = checkin_prompt(kind, app.state.checkins.said_today())
+        reply = await asyncio.to_thread(app.state.parts["ai_handler"].get_response, prompt,
+                                        None, known)
+        reply = (reply or "").strip()
+        if not reply or reply.strip("-. ") == "":
+            # Nothing to say: still counts, so she doesn't ask the model every minute.
+            await asyncio.to_thread(app.state.checkins.record, kind, "(nothing)")
+            return
+        # The user may have started talking while the model was writing.
+        if any(c["conn"]["busy"] for c in app.state.clients.values()):
+            return
+        if await say_proactively(reply, "checkin"):
+            await asyncio.to_thread(app.state.checkins.record, kind, reply)
+            log_event("info", "check-in", f"SAKI checked in ({kind})")
+    except Exception as e:
+        log_event("warning", "check-in", f"Check-in failed: {e}")
+    finally:
+        app.state.checkin_busy = False
+
+
+async def proactive_loop():
+    """Runs for the server's whole life: reminders every few seconds, check-ins every minute."""
+    last_checkin_look = 0.0
+    while True:
+        await asyncio.sleep(Config.REMINDER_CHECK_SECONDS)
+        try:
+            await fire_due_reminders()
+            if time.monotonic() - last_checkin_look >= 60:
+                last_checkin_look = time.monotonic()
+                run_in_background(maybe_check_in())
+        except Exception as e:
+            log_event("error", "reminders", f"Reminder check failed: {e}")
 
 
 def start_speech(ws: WebSocket, conn: dict, reply_id: int, text: str):

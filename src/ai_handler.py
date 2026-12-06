@@ -10,6 +10,7 @@ from datetime import datetime
 
 from groq import Groq
 from config import Config
+from reminders import TOOL_NAMES as REMINDER_TOOL_NAMES
 
 # PC control: how many rounds of actions one message may trigger
 # ("open notepad and youtube" = 2 actions, possibly in 2 rounds).
@@ -26,6 +27,17 @@ TOOLS_PROMPT = (
     "tap, never that it's done. After acting, reply in one short, natural sentence, "
     "using only facts the action results gave you (never guess numbers like battery "
     "or volume). If an action failed, say so honestly."
+)
+
+# Added when the reminder tools are sent (see reminders.py).
+REMINDERS_PROMPT = (
+    "You can set, list, cancel and snooze reminders for the user with your reminder "
+    "tools; when one is due you'll tell them on your own. Use in_minutes for 'in 20 "
+    "minutes' / 'in 2 hours'; for a clock time or a day use 'at' as 'YYYY-MM-DD HH:MM' "
+    "(24h) worked out from the current date and time below. If the time is unclear, ask. "
+    "To cancel or snooze, use the id from list_reminders or words from the reminder. "
+    "Confirm in one short sentence with the time the tool result gives; never claim a "
+    "reminder is set unless the tool said so."
 )
 
 
@@ -69,7 +81,7 @@ class AIHandler:
     
     def get_response(self, user_message, conversation_history=None, memories=None,
                      vision_notes=None, vision_kind="now", camera_on=False,
-                     tools=None, run_tool=None):
+                     tools=None, run_tool=None, proactive_lines=None):
         """
         Send a message to the AI and get a response.
         
@@ -87,6 +99,8 @@ class AIHandler:
             tools (list): PC-control actions she may call (pc_control.tool_specs())
             run_tool (callable): run_tool(name, args) -> result text; does the
                 action (or asks the user first, for risky ones)
+            proactive_lines (list): what SAKI said on her own a moment ago
+                (reminders, check-ins), so the user can answer it
 
         Returns:
             str: The AI's response, or None on error
@@ -103,7 +117,19 @@ class AIHandler:
             system_content += memory_context
 
         if tools and run_tool:
-            system_content += "\n\n" + TOOLS_PROMPT
+            names = {t["function"]["name"] for t in tools}
+            if names - REMINDER_TOOL_NAMES:
+                system_content += "\n\n" + TOOLS_PROMPT
+            if names & REMINDER_TOOL_NAMES:
+                system_content += "\n\n" + REMINDERS_PROMPT
+
+        # Things she said on her own a few minutes ago (reminders, check-ins).
+        # Only here, never in the history, so they are not saved as memories.
+        if proactive_lines:
+            system_content += (
+                "\n\n## You said this on your own a few minutes ago (the user may be answering it):\n"
+                + "\n".join(f"- {line}" for line in proactive_lines)
+            )
 
         # Clock: the model has no idea what time it is, so tell it on every
         # message (this computer's local time = the user's time).

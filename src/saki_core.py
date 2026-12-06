@@ -22,6 +22,7 @@ Usage:
         print(result.reply)
 """
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -83,6 +84,11 @@ class SakiSession:
         self.seen_turns_left = 0
         self.last_turn_looked = False
 
+        # Lines SAKI said on her own (reminders, check-ins): (time, text).
+        # Given to the next replies as context only; never added to
+        # self.history, so they are never saved or turned into memories.
+        self.proactive: List[tuple] = []
+
     # How many follow-up messages still get the notes from the last look.
     SEEN_FOLLOW_UP_TURNS = 2
 
@@ -136,6 +142,7 @@ class SakiSession:
             camera_on=camera_on,
             tools=tools,
             run_tool=run_tool,
+            proactive_lines=self.recent_proactive_lines(),
         )
 
         # Reasoning models can return None or "" if they run out of tokens.
@@ -151,6 +158,15 @@ class SakiSession:
         self._append_to_history(user_message, reply)
 
         return ChatResult(reply=reply, memories_used=memories, memories_stored=stored)
+
+    def add_proactive_line(self, text: str):
+        """SAKI said this on her own (a reminder or check-in)."""
+        self.proactive = (self.proactive + [(time.monotonic(), text)])[-3:]
+
+    def recent_proactive_lines(self) -> List[str]:
+        cutoff = time.monotonic() - Config.PROACTIVE_CONTEXT_MINUTES * 60
+        self.proactive = [(t, text) for t, text in self.proactive if t >= cutoff]
+        return [text for _, text in self.proactive]
 
     def _append_to_history(self, user_message: str, reply: str):
         """Add an exchange and trim history (same rules as main.py)."""

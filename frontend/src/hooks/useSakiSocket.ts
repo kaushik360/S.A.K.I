@@ -49,7 +49,7 @@ export interface CameraFrame {
  *  - voice: plays spoken replies, sends microphone recordings
  *  - long-term memory (stats, list, delete) and saved conversations
  */
-export function useSakiSocket() {
+export function useSakiSocket(client: 'dashboard' | 'desktop' = 'dashboard') {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const [sakiState, setSakiState] = useState<SakiState>('idle')
@@ -183,6 +183,8 @@ export function useSakiSocket() {
             setVoiceAvailable(msg.voice_available)
             setSttAvailable(msg.stt_available)
             setVisionAvailable(msg.vision_available)
+            // Which app this is: decides who speaks a reminder when several are open.
+            ws.send(JSON.stringify({ type: 'hello', client } satisfies ClientMessage))
             // A reconnect creates a NEW session on the server, so its
             // short-term history is empty. Long-term memories are kept.
             if (hadSession) {
@@ -253,8 +255,13 @@ export function useSakiSocket() {
             break
           }
           case 'assistant_message':
-            player.begin(msg.reply_id)
-            addMessage('assistant', msg.text)
+            // A reminder / check-in that another app speaks must not cut off
+            // audio playing here; only a spoken one takes over the player.
+            if (!msg.proactive || msg.spoken) player.begin(msg.reply_id)
+            setMessages(prev => [...prev, {
+              id: nextId.current++, role: 'assistant', text: msg.text,
+              ...(msg.proactive ? { proactive: msg.proactive } : {}),
+            }])
             break
           case 'audio_chunk':
             player.push(msg.reply_id, msg.data, msg.mime)
@@ -347,7 +354,7 @@ export function useSakiSocket() {
       wsRef.current = null
       player.stop()
     }
-  }, [addMessage, logBrowser, player])
+  }, [addMessage, logBrowser, player, client])
 
   const openSocket = (): WebSocket | null => {
     const ws = wsRef.current

@@ -86,6 +86,29 @@ class Config:
     # At most one comment per COMMENT_MIN_SECONDS per connection.
     COMMENT_MIN_SECONDS = 180
 
+    # Reminders (src/reminders.py): always on; due reminders are checked
+    # every REMINDER_CHECK_SECONDS (saved in data/reminders.json).
+    REMINDER_CHECK_SECONDS = 5
+    # How long, after a reminder or check-in, SAKI's next replies still know
+    # what she said on her own (so "snooze it" / "yes, it went well" make sense).
+    PROACTIVE_CONTEXT_MINUTES = 30
+
+    # Check-ins (src/proactive.py): SAKI starts a short chat on her own now
+    # and then. PROACTIVE=off in .env turns check-ins off (reminders still work).
+    PROACTIVE = os.getenv("PROACTIVE", "on").strip().lower() not in ("off", "false", "0", "no")
+    # Quiet hours "23-8" = no check-ins from 11 PM to 8 AM ("0-0" = none).
+    _quiet = os.getenv("CHECKIN_QUIET_HOURS", "23-8").replace(" ", "").split("-")
+    try:
+        CHECKIN_QUIET_START, CHECKIN_QUIET_END = int(_quiet[0]) % 24, int(_quiet[1]) % 24
+    except (ValueError, IndexError):
+        CHECKIN_QUIET_START, CHECKIN_QUIET_END = 23, 8
+    CHECKIN_IDLE_MINUTES = float(os.getenv("CHECKIN_IDLE_MINUTES", "120"))      # quiet this long -> check in
+    CHECKIN_MIN_GAP_MINUTES = float(os.getenv("CHECKIN_MIN_GAP_MINUTES", "180"))  # between two check-ins
+    CHECKIN_MAX_PER_DAY = int(os.getenv("CHECKIN_MAX_PER_DAY", "3"))
+    # The good-morning hello: first visit between these hours (if you haven't chatted yet today).
+    CHECKIN_MORNING_START = 6
+    CHECKIN_MORNING_END = 11
+
     # SAKI Personality
     SAKI_NAME = "SAKI"
     SYSTEM_PROMPT = textwrap.dedent("""

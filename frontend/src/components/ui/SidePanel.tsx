@@ -78,7 +78,11 @@ function ChatView() {
             so a reply can't inject anything into the page. */}
         {saki.messages.map(m => m.role === 'assistant'
           ? (
-            <div key={m.id} className="bubble bubble-assistant md">
+            <div key={m.id} className="bubble bubble-assistant md" data-proactive={m.proactive}>
+              {/* She said this on her own: a due reminder or a check-in */}
+              {m.proactive && (
+                <div className="proactive-tag">{m.proactive === 'reminder' ? '⏰ Reminder' : '💬 SAKI started a chat'}</div>
+              )}
               <Markdown remarkPlugins={[remarkGfm]} components={{
                 a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
               }}>{m.text}</Markdown>
@@ -87,7 +91,7 @@ function ChatView() {
           : m.role === 'action' ? (
             /* Something SAKI did on the PC */
             <div key={m.id} className="bubble bubble-action" data-ok={m.ok}>
-              {m.ok ? '⚙️' : '⚠️'} {m.text}
+              {m.ok ? (m.text.startsWith('⏰') ? '' : '⚙️') : '⚠️'} {m.text}
             </div>
           )
           : m.role === 'confirm' ? (

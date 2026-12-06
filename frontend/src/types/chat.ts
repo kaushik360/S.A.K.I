@@ -25,7 +25,10 @@ export type ServerMessage =
   | { type: 'action_confirm'; id: string; summary: string }
   | { type: 'action_result'; id: string; text: string; ok: boolean; status: 'done' | 'declined' | 'expired' }
   | { type: 'transcript'; text: string }
-  | { type: 'assistant_message'; reply_id: number; text: string; memories_used: number }
+  // proactive: SAKI said it on her own (a due reminder / a check-in), pushed to every
+  // open app; spoken: this app gets the audio for it (only one app speaks it)
+  | { type: 'assistant_message'; reply_id: number; text: string; memories_used: number
+      proactive?: Proactive; spoken?: boolean; reminder_id?: string }
   | { type: 'audio_chunk'; reply_id: number; index: number; mime: string; data: string }
   | { type: 'audio_end'; reply_id: number }
   | { type: 'voice_state'; enabled: boolean }
@@ -72,6 +75,9 @@ export interface EnvironmentInfo {
   vision_model: string
   vision: boolean
   pc_control: boolean
+  proactive?: boolean             // check-ins on (PROACTIVE in .env)
+  checkin_quiet_hours?: string    // e.g. "23-8"
+  checkin_max_per_day?: number
   voice_id_set: boolean
   voice_max_chars: number
   keys: Record<string, boolean>
@@ -129,6 +135,8 @@ export type ClientMessage =
   | { type: 'revoke_device'; id: string }
   | { type: 'live_frame'; image: string }
   | { type: 'set_voice'; enabled: boolean }
+  // which app this is (decides who speaks a reminder out loud)
+  | { type: 'hello'; client: 'dashboard' | 'desktop' }
   // desktop app: you switched to this window; SAKI may say one line about it
   | { type: 'window_comment'; app: string; title: string }
   | { type: 'stop_speech' }
@@ -143,6 +151,9 @@ export type ClientMessage =
   | { type: 'get_logs' }
   | { type: 'clear_logs' }
   | { type: 'get_environment' }
+
+/** Why SAKI spoke without being asked. */
+export type Proactive = 'reminder' | 'checkin'
 
 /** What the server is doing right now (the avatar will react to this later). */
 export type SakiState = 'idle' | 'transcribing' | 'looking' | 'thinking'
@@ -161,6 +172,7 @@ export interface ChatMessage {
   actionId?: string               // confirm: which action
   status?: 'pending' | 'sending' | 'done' | 'declined' | 'expired'   // confirm
   result?: string                 // confirm: what happened after Yes/No
+  proactive?: Proactive           // assistant: she said it on her own (reminder / check-in)
   // The camera frame SAKI looked at for this message (a data: URL).
   // Kept in the browser's memory only, never saved.
   image?: string

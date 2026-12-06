@@ -7,9 +7,11 @@ from ai_handler import AIHandler
 from config import Config
 from conversation_manager import ConversationManager
 from memory_manager import MemoryManager
+import reminders
 import sys
 import signal
 import atexit
+import threading
 import time
 
 # Try to import voice handler (optional)
@@ -51,7 +53,10 @@ def main():
     state = {
         'voice_enabled': False,
         'conversation_history': [],
+        'reminder_followup': False,   # next message gets the reminder tools
+        'said_on_own': [],            # (time, text) of reminders she said, as context
     }
+    reminder_store = reminders.ReminderStore()
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -65,10 +70,29 @@ def main():
 
         relevant_memories = memory_manager.get_relevant_memories(user_input)
 
+        # Reminders (reminders.py): the tools only when it sounds like a
+        # reminder request, or right after one was set or said ("snooze it").
+        use_reminders = reminders.wants_reminder(user_input) or state['reminder_followup']
+        state['reminder_followup'] = False
+
+        def run_tool(name, args):
+            try:
+                result = reminders.run(reminder_store, name, args)
+            except reminders.ReminderError as e:
+                print(f"⏰ {e}")
+                return f"Couldn't do it: {e}"
+            print(f"⏰ {result.split(' [id ')[0]}")
+            state['reminder_followup'] = True
+            return result
+
         ai_response = ai_handler.get_response(
             user_message=user_input,
             conversation_history=state['conversation_history'],
-            memories=relevant_memories
+            memories=relevant_memories,
+            tools=reminders.tool_specs() if use_reminders else None,
+            run_tool=run_tool if use_reminders else None,
+            proactive_lines=[text for t, text in state['said_on_own']
+                             if time.time() - t < Config.PROACTIVE_CONTEXT_MINUTES * 60] or None,
         )
 
         if ai_response is None:
@@ -444,6 +468,27 @@ def main():
 
         print_welcome()
         state['conversation_history'] = []
+
+        # Due reminders are said while the terminal is open (checked every few
+        # seconds; if the server is running too, only one of them says each).
+        def watch_reminders():
+            while True:
+                time.sleep(Config.REMINDER_CHECK_SECONDS)
+                try:
+                    due = reminder_store.claim_due()
+                except Exception as e:
+                    print(f"\n⚠️  Reminder check failed: {e}")
+                    continue
+                for r in due:
+                    text = reminders.announcement(r)
+                    state['said_on_own'] = (state['said_on_own'] + [(time.time(), text)])[-3:]
+                    state['reminder_followup'] = True
+                    print(f"\n⏰ SAKI: {text}\n", flush=True)
+                    print("You: ", end='', flush=True)
+                    if state['voice_enabled'] and voice_handler:
+                        voice_handler.speak(text)
+
+        threading.Thread(target=watch_reminders, daemon=True).start()
 
         # ------------------------------------------------------------------ #
         # Main loop

@@ -29,6 +29,7 @@
 | 🧍 **Feels alive** | A rigged 3D avatar that breathes, looks around, leans in while you talk, tilts her head while thinking and nods as she speaks. |
 | 👁️ **Can see you** | Turn on your camera and ask "what am I holding?" or press 👁 Look. Or switch on **Live mode** and she keeps watching: the browser spots changes itself and she glances only when something changes, within Groq's free limits. Pictures are never stored. |
 | 🖱️ **Controls your PC** | "Spotify khol do", "close this tab", "volume 30", "next song", "battery kitna hai?": she opens and closes apps, browser tabs, searches, controls volume and music, and can lock, sleep, restart or shut down. Closing apps and power actions always ask you Yes/No first. |
+| ⏰ **Reminds you, checks in** | "Remind me to drink water in 20 minutes", "remind me at 6pm to call mom", "snooze it": when it's time she says it on her own, in the dashboard, on the desktop and out loud. Now and then she starts a short chat herself (a good-morning hello, or asking how the exam you mentioned went), rarely and never at night. See [`docs/REMINDERS_AND_CHECKINS.md`](docs/REMINDERS_AND_CHECKINS.md). |
 | 🪟 **Lives on your desktop** | A small SAKI stands on your taskbar, above all your apps. Pick her up and throw her, and she sits on your windows and rides along when you move them. She follows your mouse, walks around, dances, laughs, gets dizzy when shaken, peeks from the screen edge and dozes off when you're away. She says her lines out loud and answers in speech bubbles. |
 | 📱 **On your phone too** | The full dashboard on your phone, at home or on mobile data, through your own private Tailscale network. A new phone pairs once with a 6-digit code from the PC; you can remove it any time. See [`docs/PHONE_ACCESS.md`](docs/PHONE_ACCESS.md). |
 | 😊 **Real facial animation** | She blinks, and her mouth is real geometry with teeth and a tongue, opening with the loudness of her voice. |
@@ -139,7 +140,7 @@ S.A.K.I/
 - [x] Cleanup: pinned dependencies, settings and error-log panels
 - [x] VRoid avatar with poses, gestures and expressions
 - [x] SAKI on the desktop: physics, sitting on windows, walking, animations, voice lines
-- [ ] Proactive features: reminders and check-ins
+- [x] Proactive features: reminders and check-ins
 - [ ] Smarter memory search (meaning, not just keywords)
 - [ ] Smart home integration
 

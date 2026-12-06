@@ -362,6 +362,10 @@ body {
 }
 .bubble-user { align-self: flex-end; background: var(--bubble-user); color: #fff; border-bottom-right-radius: 4px; }
 .bubble-assistant { align-self: flex-start; background: var(--bubble-saki); border-bottom-left-radius: 4px; }
+/* Said on her own (reminder / check-in) */
+.bubble-assistant[data-proactive] { border: 1px solid var(--accent); }
+.bubble-assistant[data-proactive='reminder'] { border-color: var(--warn); }
+.proactive-tag { font-size: 11px; font-weight: 600; color: var(--text-dim); margin-bottom: 2px; }
 .bubble-error {
   align-self: center; max-width: 96%; font-size: 12px; color: var(--bad);
   background: color-mix(in srgb, var(--bad) 10%, transparent);
